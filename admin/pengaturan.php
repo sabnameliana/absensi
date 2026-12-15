@@ -172,7 +172,9 @@ $radius_val     = $data_pengaturan['radius_meter'] ?? 100;
                             </a>
                         </li>
                         <li class="nav-item mt-3 pt-3 border-top">
-                            <a href="../logout.php" class="nav-link text-danger d-flex align-items-center gap-2">
+                            <a href="../logout.php"
+                                class="nav-link text-danger d-flex align-items-center gap-2"
+                                onclick="return confirm('Yakin ingin keluar dari akun?');">
                                 <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                                     <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
                                     <polyline points="16 17 21 12 16 7" />
