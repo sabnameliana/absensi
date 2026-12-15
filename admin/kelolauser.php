@@ -305,7 +305,7 @@ $daftar_user = mysqli_query($koneksi, "SELECT id_user, username, nama_lengkap, r
                                                     </td>
                                                     <td>
                                                         <div class="d-flex gap-1">
-                                                            <a href="kelolauser.php?edit=<?= $row['id_user']; ?>" class="btn btn-sm btn-outline-primary">Edit</a>
+                                                            <a href="kelolauser.php?edit=<?= $row['id_user']; ?>" class="btn btn-sm btn-outline-warning">Edit</a>
                                                             <?php if ($is_self) : ?>
                                                                 <button type="button" class="btn btn-sm btn-outline-secondary" disabled>Hapus</button>
                                                             <?php else : ?>
