@@ -9,8 +9,8 @@ if (!isset($_SESSION['id_user']) || $_SESSION['role'] !== 'admin') {
 
 $hari_ini = date('Y-m-d');
 
-// 1. Hitung Total Pegawai
-$q_pegawai = mysqli_query($koneksi, "SELECT COUNT(*) AS total FROM user WHERE role = 'user'");
+// 1. Hitung Total Pegawai (Termasuk Admin)
+$q_pegawai = mysqli_query($koneksi, "SELECT COUNT(*) AS total FROM user");
 $total_pegawai = mysqli_fetch_assoc($q_pegawai)['total'];
 
 // 2. Hitung Hadir Tepat Waktu Hari Ini
@@ -169,7 +169,6 @@ $q_absen_hari_ini = mysqli_query($koneksi, "
                 <div class="card rounded-2">
                     <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                         <span class="fw-bold">Log Kehadiran Pegawai</span>
-                        <a href="laporan.php" class="btn btn-sm btn-primary">Rekap Bulanan</a>
                     </div>
                     <div class="table-responsive">
                         <table class="table table-hover align-middle text-nowrap mb-0">
