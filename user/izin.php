@@ -1,0 +1,340 @@
+<?php
+session_start();
+date_default_timezone_set('Asia/Jakarta');
+include '../config/koneksi.php'; // Ubah jadi '../koneksi.php' jika file ada di luar folder config
+
+if (!isset($_SESSION['id_user']) || $_SESSION['role'] !== 'user') {
+    header("Location: ../login.php");
+    exit;
+}
+
+$id_user = (int) $_SESSION['id_user'];
+
+$st = $koneksi->prepare("SELECT nama_lengkap, divisi FROM user WHERE id_user = ?");
+$st->bind_param("i", $id_user);
+$st->execute();
+$me = $st->get_result()->fetch_assoc();
+$nama_user = $me['nama_lengkap'] ?? 'Pegawai';
+$divisi_user = $me['divisi'] ?? '-';
+
+// ================= PROSES PENGAJUAN =================
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajukan'])) {
+    $jenis   = $_POST['jenis'] ?? '';
+    $mulai   = $_POST['tanggal_mulai'] ?? '';
+    $selesai = $_POST['tanggal_selesai'] ?? '';
+    $ket     = trim($_POST['keterangan'] ?? '');
+    $flash   = null;
+    $nama_file = null;
+
+    $valid_tgl = fn($t) => (bool) preg_match('/^\d{4}-\d{2}-\d{2}$/', $t) && strtotime($t) !== false;
+
+    if (!in_array($jenis, ['izin', 'sakit'], true)) {
+        $flash = ['tipe' => 'danger', 'pesan' => 'Jenis pengajuan tidak valid.'];
+    } elseif (!$valid_tgl($mulai) || !$valid_tgl($selesai)) {
+        $flash = ['tipe' => 'danger', 'pesan' => 'Tanggal tidak valid.'];
+    } elseif ($selesai < $mulai) {
+        $flash = ['tipe' => 'danger', 'pesan' => 'Tanggal selesai tidak boleh sebelum tanggal mulai.'];
+    } elseif ($ket === '') {
+        $flash = ['tipe' => 'danger', 'pesan' => 'Keterangan wajib diisi.'];
+    } elseif (!empty($_FILES['bukti_file']['name'])) {
+        $f = $_FILES['bukti_file'];
+        $ext = strtolower(pathinfo($f['name'], PATHINFO_EXTENSION));
+        $mime_ok = ['image/jpeg', 'image/png', 'application/pdf'];
+
+        if ($f['error'] !== UPLOAD_ERR_OK) {
+            $flash = ['tipe' => 'danger', 'pesan' => 'Upload file gagal. Coba lagi.'];
+        } elseif ($f['size'] > 2 * 1024 * 1024) {
+            $flash = ['tipe' => 'danger', 'pesan' => 'Ukuran file maksimal 2 MB.'];
+        } elseif (!in_array($ext, ['jpg', 'jpeg', 'png', 'pdf'], true) || !in_array(mime_content_type($f['tmp_name']), $mime_ok, true)) {
+            $flash = ['tipe' => 'danger', 'pesan' => 'Format bukti harus JPG, PNG, atau PDF.'];
+        } else {
+            $dir = __DIR__ . '/../uploads/bukti_izin/';
+            if (!is_dir($dir)) {
+                mkdir($dir, 0755, true);
+            }
+            $nama_file = 'izin_' . $id_user . '_' . time() . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
+            if (!move_uploaded_file($f['tmp_name'], $dir . $nama_file)) {
+                $flash = ['tipe' => 'danger', 'pesan' => 'Gagal menyimpan file bukti.'];
+                $nama_file = null;
+            }
+        }
+    }
+
+    if (!$flash) {
+        $ins = $koneksi->prepare("INSERT INTO perizinan (id_user, tanggal_mulai, tanggal_selesai, jenis, keterangan, bukti_file, status, waktu_pengajuan) VALUES (?, ?, ?, ?, ?, ?, 'pending', NOW())");
+        $ins->bind_param("isssss", $id_user, $mulai, $selesai, $jenis, $ket, $nama_file);
+        $flash = $ins->execute()
+            ? ['tipe' => 'success', 'pesan' => 'Pengajuan berhasil dikirim. Tunggu persetujuan admin.']
+            : ['tipe' => 'danger', 'pesan' => 'Gagal menyimpan pengajuan.'];
+    }
+
+    $_SESSION['flash'] = $flash;
+    header("Location: izin.php");
+    exit;
+}
+
+$flash = $_SESSION['flash'] ?? null;
+unset($_SESSION['flash']);
+
+// Daftar izin saya
+$sl = $koneksi->prepare("SELECT * FROM perizinan WHERE id_user = ? ORDER BY waktu_pengajuan DESC, id_perizinan DESC");
+$sl->bind_param("i", $id_user);
+$sl->execute();
+$daftar = $sl->get_result()->fetch_all(MYSQLI_ASSOC);
+
+$total_izin_pending = 0;
+foreach ($daftar as $d) {
+    if ($d['status'] === 'pending') $total_izin_pending++;
+}
+?>
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pengajuan Izin - Presensi</title>
+    <link href="../asset/css/bootstrap.min.css" rel="stylesheet">
+</head>
+
+<body class="bg-light text-dark">
+
+    <!-- Navbar Khusus HP -->
+    <nav class="navbar navbar-light bg-white border-bottom d-md-none px-3 py-2 sticky-top">
+        <span class="navbar-brand fw-bold mb-0 fs-6">PRESENSI</span>
+        <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="offcanvas" data-bs-target="#sidebarMenu">
+            Menu
+        </button>
+    </nav>
+
+    <div class="container-fluid">
+        <div class="row">
+            <!-- Sidebar -->
+            <div class="col-md-3 col-lg-2 offcanvas-md offcanvas-start bg-white border-end min-vh-100 p-0" tabindex="-1" id="sidebarMenu">
+                <div class="offcanvas-header border-bottom d-md-none">
+                    <h6 class="offcanvas-title fw-bold mb-0">PRESENSI</h6>
+                    <button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-bs-target="#sidebarMenu"></button>
+                </div>
+
+                <div class="p-3 border-bottom d-none d-md-block">
+                    <div class="fw-bold text-dark fs-6">PRESENSI</div>
+                    <small class="text-muted">Panel Pegawai</small>
+                </div>
+
+                <div class="p-3">
+                    <ul class="nav nav-pills flex-column gap-1">
+                        <li class="nav-item">
+                            <a href="dashboard.php" class="nav-link text-dark d-flex align-items-center gap-2">
+                                <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                                    <circle cx="12" cy="10" r="3" />
+                                </svg>
+                                Presensi
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a href="izin.php" class="nav-link active d-flex justify-content-between align-items-center">
+                                <span class="d-flex align-items-center gap-2">
+                                    <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                                        <polyline points="14 2 14 8 20 8" />
+                                    </svg>
+                                    Pengajuan Izin
+                                </span>
+                                <?php if ($total_izin_pending > 0): ?>
+                                    <span class="badge bg-warning text-dark"><?= $total_izin_pending; ?></span>
+                                <?php endif; ?>
+                            </a>
+                        </li>
+                        <li class="nav-item mt-3 pt-3 border-top">
+                            <a href="../logout.php" class="nav-link text-danger d-flex align-items-center gap-2"
+                                onclick="return confirm('Yakin ingin keluar dari akun?');">
+                                <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                                    <polyline points="16 17 21 12 16 7" />
+                                    <line x1="21" y1="12" x2="9" y2="12" />
+                                </svg>
+                                Keluar
+                            </a>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+
+            <!-- Area Konten -->
+            <div class="col-md-9 col-lg-10 p-0">
+                <header class="bg-white border-bottom px-3 px-md-4 py-3 d-flex flex-wrap gap-2 justify-content-between align-items-center">
+                    <div>
+                        <h6 class="fw-bold mb-0">Pengajuan Izin</h6>
+                        <small class="text-muted">Ajukan izin atau sakit, lalu pantau statusnya</small>
+                    </div>
+                    <span class="badge bg-light text-dark border px-3 py-2 fw-normal">
+                        <?= htmlspecialchars($nama_user); ?> &middot; <?= htmlspecialchars($divisi_user); ?>
+                    </span>
+                </header>
+
+                <main class="p-3 p-md-4">
+                    <?php if ($flash): ?>
+                        <div class="alert alert-<?= $flash['tipe']; ?> alert-dismissible fade show" role="alert">
+                            <?= htmlspecialchars($flash['pesan']); ?>
+                            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                        </div>
+                    <?php endif; ?>
+
+                    <div class="row g-3 g-md-4">
+                        <!-- Form -->
+                        <div class="col-12 col-xl-4">
+                            <div class="card rounded-2">
+                                <div class="card-header bg-white py-3">
+                                    <span class="fw-bold">Form Pengajuan</span>
+                                </div>
+                                <div class="card-body p-3 p-md-4">
+                                    <form method="POST" enctype="multipart/form-data">
+                                        <div class="mb-3">
+                                            <label class="form-label small fw-medium">Jenis</label>
+                                            <select name="jenis" class="form-select" required>
+                                                <option value="izin">Izin</option>
+                                                <option value="sakit">Sakit</option>
+                                            </select>
+                                        </div>
+                                        <div class="row g-3 mb-3">
+                                            <div class="col-6">
+                                                <label class="form-label small fw-medium">Tanggal Mulai</label>
+                                                <input type="date" name="tanggal_mulai" id="tglMulai" class="form-control" min="<?= date('Y-m-d'); ?>" value="<?= date('Y-m-d'); ?>" required>
+                                            </div>
+                                            <div class="col-6">
+                                                <label class="form-label small fw-medium">Tanggal Selesai</label>
+                                                <input type="date" name="tanggal_selesai" id="tglSelesai" class="form-control" min="<?= date('Y-m-d'); ?>" value="<?= date('Y-m-d'); ?>" required>
+                                            </div>
+                                        </div>
+                                        <div class="mb-3">
+                                            <label class="form-label small fw-medium">Keterangan</label>
+                                            <textarea name="keterangan" class="form-control" rows="3" placeholder="Tulis alasan singkat..." required></textarea>
+                                        </div>
+                                        <div class="mb-4">
+                                            <label class="form-label small fw-medium">Bukti <span class="text-muted fw-normal">(opsional, mis. surat dokter)</span></label>
+                                            <input type="file" name="bukti_file" class="form-control" accept=".jpg,.jpeg,.png,.pdf">
+                                            <div class="form-text">JPG, PNG, atau PDF. Maksimal 2 MB.</div>
+                                        </div>
+                                        <button type="submit" name="ajukan" class="btn btn-primary w-100">Kirim Pengajuan</button>
+                                    </form>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Daftar -->
+                        <div class="col-12 col-xl-8">
+                            <div class="card rounded-2">
+                                <div class="card-header bg-white py-3">
+                                    <span class="fw-bold">Pengajuan Saya</span>
+                                </div>
+                                <div class="table-responsive">
+                                    <table class="table table-hover align-middle text-nowrap mb-0">
+                                        <thead class="table-light">
+                                            <tr>
+                                                <th class="ps-3">Tanggal</th>
+                                                <th>Jenis</th>
+                                                <th>Keterangan</th>
+                                                <th>Bukti</th>
+                                                <th>Status</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <?php if (count($daftar) > 0): ?>
+                                                <?php foreach ($daftar as $row): ?>
+                                                    <tr>
+                                                        <td class="ps-3">
+                                                            <?= date('d/m/Y', strtotime($row['tanggal_mulai'])); ?>
+                                                            <?php if ($row['tanggal_selesai'] !== $row['tanggal_mulai']): ?>
+                                                                s/d <?= date('d/m/Y', strtotime($row['tanggal_selesai'])); ?>
+                                                            <?php endif; ?>
+                                                        </td>
+                                                        <td class="text-capitalize"><?= htmlspecialchars($row['jenis']); ?></td>
+                                                        <td class="text-wrap" style="max-width: 220px;"><?= htmlspecialchars($row['keterangan']); ?></td>
+                                                        <td>
+                                                            <?php if (!empty($row['bukti_file'])): ?>
+                                                                <button type="button" class="btn btn-sm btn-outline-primary"
+                                                                    data-bs-toggle="modal" data-bs-target="#modalBukti"
+                                                                    data-file="../uploads/bukti_izin/<?= htmlspecialchars($row['bukti_file']); ?>">
+                                                                    Lihat
+                                                                </button>
+                                                            <?php else: ?>
+                                                                <span class="text-muted">-</span>
+                                                            <?php endif; ?>
+                                                        </td>
+                                                        <td>
+                                                            <?php if ($row['status'] === 'pending'): ?>
+                                                                <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">Menunggu</span>
+                                                            <?php elseif ($row['status'] === 'approved'): ?>
+                                                                <span class="badge bg-success-subtle text-success border border-success-subtle">Disetujui</span>
+                                                            <?php else: ?>
+                                                                <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Ditolak</span>
+                                                            <?php endif; ?>
+                                                        </td>
+                                                    </tr>
+                                                <?php endforeach; ?>
+                                            <?php else: ?>
+                                                <tr>
+                                                    <td colspan="5" class="text-center text-muted py-4">Belum ada pengajuan.</td>
+                                                </tr>
+                                            <?php endif; ?>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </main>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Lihat Bukti -->
+    <div class="modal fade" id="modalBukti" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h6 class="modal-title fw-bold">Bukti Pengajuan</h6>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+                </div>
+                <div class="modal-body text-center p-2 p-md-3" id="isiBukti"></div>
+                <div class="modal-footer justify-content-between">
+                    <a href="#" id="linkBukti" target="_blank" class="btn btn-sm btn-link text-decoration-none">Buka di tab baru</a>
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Tutup</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="../asset/js/bootstrap.bundle.min.js"></script>
+    <script>
+        // Tanggal selesai otomatis mengikuti tanggal mulai
+        const mulai = document.getElementById('tglMulai');
+        const selesai = document.getElementById('tglSelesai');
+        mulai.addEventListener('change', () => {
+            selesai.min = mulai.value;
+            if (selesai.value < mulai.value) selesai.value = mulai.value;
+        });
+
+        // Tampilkan bukti (gambar / PDF) di dalam pop-up
+        const modalBukti = document.getElementById('modalBukti');
+        const isiBukti = document.getElementById('isiBukti');
+        const linkBukti = document.getElementById('linkBukti');
+
+        modalBukti.addEventListener('show.bs.modal', (e) => {
+            const file = e.relatedTarget.getAttribute('data-file');
+            const ext = file.split('.').pop().toLowerCase();
+            linkBukti.href = file;
+            if (ext === 'pdf') {
+                isiBukti.innerHTML = '<iframe src="' + file + '" style="width:100%;height:70vh;border:0;"></iframe>';
+            } else {
+                isiBukti.innerHTML = '<img src="' + file + '" class="img-fluid rounded" alt="Bukti">';
+            }
+        });
+        modalBukti.addEventListener('hidden.bs.modal', () => {
+            isiBukti.innerHTML = '';
+        });
+    </script>
+</body>
+
+</html>

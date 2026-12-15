@@ -7,42 +7,48 @@ if (!isset($_SESSION['id_user']) || $_SESSION['role'] !== 'admin') {
     exit;
 }
 
-$pesan = '';
+// Filter Status (Default: semua)
+$filter = isset($_GET['status']) ? $_GET['status'] : 'semua';
+if (!in_array($filter, ['pending', 'approved', 'rejected'], true)) {
+    $filter = 'semua';
+}
 
-// Proses Approval (Setujui / Tolak)
-if (isset($_POST['aksi_izin'])) {
-    $id_izin = (int) $_POST['id_izin'];
-    $status_baru = $_POST['status_baru'];
+// ================= PROSES APPROVAL (Setujui / Tolak) =================
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['aksi_izin'])) {
+    $id_perizinan = (int) ($_POST['id_perizinan'] ?? 0);
+    $status_baru  = $_POST['status_baru'] ?? '';
+    $flash = ['tipe' => 'danger', 'pesan' => 'Permintaan tidak valid.'];
 
-    if (in_array($status_baru, ['approved', 'rejected'])) {
-        $update = mysqli_query($koneksi, "UPDATE perizinan SET status = '$status_baru' WHERE id_izin = $id_izin");
-        if ($update) {
-            $label = ($status_baru === 'approved') ? 'disetujui' : 'ditolak';
-            $pesan = "<div class='alert alert-success alert-dismissible fade show' role='alert'>
-                        Pengajuan izin berhasil <strong>$label</strong>.
-                        <button type='button' class='btn-close' data-bs-dismiss='alert'></button>
-                      </div>";
+    if ($id_perizinan > 0 && in_array($status_baru, ['approved', 'rejected'], true)) {
+        // Hanya pengajuan yang masih pending yang boleh diproses
+        $upd = $koneksi->prepare("UPDATE perizinan SET status = ? WHERE id_perizinan = ? AND status = 'pending'");
+        $upd->bind_param("si", $status_baru, $id_perizinan);
+        if ($upd->execute()) {
+            if ($upd->affected_rows > 0) {
+                $label = ($status_baru === 'approved') ? 'disetujui' : 'ditolak';
+                $flash = ['tipe' => 'success', 'pesan' => "Pengajuan izin berhasil $label."];
+            } else {
+                $flash = ['tipe' => 'warning', 'pesan' => 'Pengajuan ini sudah diproses sebelumnya.'];
+            }
         } else {
-            $pesan = "<div class='alert alert-danger alert-dismissible fade show' role='alert'>
-                        Gagal memperbarui status: " . mysqli_error($koneksi) . "
-                        <button type='button' class='btn-close' data-bs-dismiss='alert'></button>
-                      </div>";
+            $flash = ['tipe' => 'danger', 'pesan' => 'Gagal memperbarui status: ' . $koneksi->error];
         }
     }
+
+    $_SESSION['flash'] = $flash;
+    header("Location: kelola_izin.php" . ($filter !== 'semua' ? "?status=$filter" : ''));
+    exit;
 }
+
+$flash = $_SESSION['flash'] ?? null;
+unset($_SESSION['flash']);
 
 // Hitung Izin Pending untuk Badge Sidebar
 $q_izin_pending = mysqli_query($koneksi, "SELECT COUNT(*) AS total FROM perizinan WHERE status = 'pending'");
-$total_izin_pending = mysqli_fetch_assoc($q_izin_pending)['total'];
-
-// Filter Status (Default: semua)
-$filter = isset($_GET['status']) ? $_GET['status'] : 'semua';
-$where = "";
-if (in_array($filter, ['pending', 'approved', 'rejected'])) {
-    $where = "WHERE p.status = '$filter'";
-}
+$total_izin_pending = (int) mysqli_fetch_assoc($q_izin_pending)['total'];
 
 // Ambil Data Perizinan + Data Pegawai
+$where = ($filter !== 'semua') ? "WHERE p.status = '$filter'" : "";
 $q_perizinan = mysqli_query($koneksi, "
     SELECT p.*, u.nama_lengkap, u.divisi 
     FROM perizinan p 
@@ -164,7 +170,7 @@ $q_perizinan = mysqli_query($koneksi, "
                 <header class="bg-white border-bottom px-4 py-3 d-flex justify-content-between align-items-center">
                     <div>
                         <h6 class="fw-bold mb-0">Kelola Perizinan</h6>
-                        <small class="text-muted">Persetujuan izin, sakit, dan cuti pegawai</small>
+                        <small class="text-muted">Persetujuan izin dan sakit pegawai</small>
                     </div>
                     <div>
                         <span class="badge bg-light text-dark border px-3 py-2 fw-normal">
@@ -174,7 +180,12 @@ $q_perizinan = mysqli_query($koneksi, "
                 </header>
 
                 <main class="p-3 p-md-4">
-                    <?= $pesan; ?>
+                    <?php if ($flash): ?>
+                        <div class="alert alert-<?= $flash['tipe']; ?> alert-dismissible fade show" role="alert">
+                            <?= htmlspecialchars($flash['pesan']); ?>
+                            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                        </div>
+                    <?php endif; ?>
 
                     <!-- Filter Status -->
                     <div class="mb-3 d-flex flex-wrap gap-2">
@@ -208,7 +219,7 @@ $q_perizinan = mysqli_query($koneksi, "
                                         <th>Keterangan</th>
                                         <th>Bukti</th>
                                         <th>Status</th>
-                                        <th>Aksi</th>
+                                        <th class="text-end pe-3">Aksi</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -227,15 +238,17 @@ $q_perizinan = mysqli_query($koneksi, "
                                                         s/d <?= date('d/m/Y', strtotime($row['tanggal_selesai'])); ?>
                                                     <?php endif; ?>
                                                 </td>
-                                                <td class="text-capitalize"><?= htmlspecialchars($row['jenis_izin']); ?></td>
+                                                <td class="text-capitalize"><?= htmlspecialchars($row['jenis']); ?></td>
                                                 <td class="text-wrap" style="max-width: 220px;">
                                                     <?= htmlspecialchars($row['keterangan']); ?>
                                                 </td>
                                                 <td>
                                                     <?php if (!empty($row['bukti_file'])): ?>
-                                                        <a href="../uploads/bukti_izin/<?= htmlspecialchars($row['bukti_file']); ?>" target="_blank" class="btn btn-sm btn-outline-primary">
+                                                        <button type="button" class="btn btn-sm btn-outline-primary"
+                                                            data-bs-toggle="modal" data-bs-target="#modalBukti"
+                                                            data-file="../uploads/bukti_izin/<?= htmlspecialchars($row['bukti_file']); ?>">
                                                             Lihat File
-                                                        </a>
+                                                        </button>
                                                     <?php else: ?>
                                                         <span class="text-muted">-</span>
                                                     <?php endif; ?>
@@ -251,15 +264,15 @@ $q_perizinan = mysqli_query($koneksi, "
                                                 </td>
                                                 <td class="text-end pe-3">
                                                     <?php if ($row['status'] === 'pending'): ?>
-                                                        <form method="POST" class="d-inline-flex gap-1">
-                                                            <input type="hidden" name="id_izin" value="<?= $row['id_izin']; ?>">
-                                                            <button type="submit" name="aksi_izin" value="1" onclick="this.form.status_baru.value='approved'; return confirm('Setujui pengajuan izin ini?');" class="btn btn-sm btn-success">
+                                                        <form method="POST" action="kelola_izin.php<?= $filter !== 'semua' ? '?status=' . $filter : ''; ?>" class="d-inline-flex gap-1">
+                                                            <input type="hidden" name="id_perizinan" value="<?= (int) $row['id_perizinan']; ?>">
+                                                            <input type="hidden" name="aksi_izin" value="1">
+                                                            <button type="submit" name="status_baru" value="approved" onclick="return confirm('Setujui pengajuan izin ini?');" class="btn btn-sm btn-success">
                                                                 Setujui
                                                             </button>
-                                                            <button type="submit" name="aksi_izin" value="1" onclick="this.form.status_baru.value='rejected'; return confirm('Tolak pengajuan izin ini?');" class="btn btn-sm btn-outline-danger">
+                                                            <button type="submit" name="status_baru" value="rejected" onclick="return confirm('Tolak pengajuan izin ini?');" class="btn btn-sm btn-outline-danger">
                                                                 Tolak
                                                             </button>
-                                                            <input type="hidden" name="status_baru" value="">
                                                         </form>
                                                     <?php else: ?>
                                                         <span class="text-muted small">Selesai</span>
@@ -283,7 +296,44 @@ $q_perizinan = mysqli_query($koneksi, "
         </div>
     </div>
 
+    <!-- Modal Lihat Bukti -->
+    <div class="modal fade" id="modalBukti" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h6 class="modal-title fw-bold">Bukti Pengajuan</h6>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+                </div>
+                <div class="modal-body text-center p-2 p-md-3" id="isiBukti"></div>
+                <div class="modal-footer justify-content-between">
+                    <a href="#" id="linkBukti" target="_blank" class="btn btn-sm btn-link text-decoration-none">Buka di tab baru</a>
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Tutup</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <script src="../asset/js/bootstrap.bundle.min.js"></script>
+    <script>
+        // Tampilkan bukti (gambar / PDF) di dalam pop-up
+        const modalBukti = document.getElementById('modalBukti');
+        const isiBukti = document.getElementById('isiBukti');
+        const linkBukti = document.getElementById('linkBukti');
+
+        modalBukti.addEventListener('show.bs.modal', (e) => {
+            const file = e.relatedTarget.getAttribute('data-file');
+            const ext = file.split('.').pop().toLowerCase();
+            linkBukti.href = file;
+            if (ext === 'pdf') {
+                isiBukti.innerHTML = '<iframe src="' + file + '" style="width:100%;height:70vh;border:0;"></iframe>';
+            } else {
+                isiBukti.innerHTML = '<img src="' + file + '" class="img-fluid rounded" alt="Bukti">';
+            }
+        });
+        modalBukti.addEventListener('hidden.bs.modal', () => {
+            isiBukti.innerHTML = '';
+        });
+    </script>
 </body>
 
 </html>
