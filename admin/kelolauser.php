@@ -7,6 +7,7 @@ if (!isset($_SESSION['id_user']) || $_SESSION['role'] != 'admin') {
     exit;
 }
 
+$id_login   = (int) $_SESSION['id_user'];
 $nama_admin = $_SESSION['nama_lengkap'] ?? 'Admin';
 $pesan = "";
 $tipe_pesan = "success";
@@ -17,6 +18,7 @@ if ($q_pending && $row_pending = mysqli_fetch_assoc($q_pending)) {
     $total_izin_pending = (int) $row_pending['jml'];
 }
 
+// 1. TAMBAH USER
 if (isset($_POST['tambah'])) {
     $nama_lengkap = mysqli_real_escape_string($koneksi, trim($_POST['nama_lengkap']));
     $username     = mysqli_real_escape_string($koneksi, trim($_POST['username']));
@@ -40,6 +42,7 @@ if (isset($_POST['tambah'])) {
     }
 }
 
+// 2. EDIT USER
 if (isset($_POST['edit'])) {
     $id_user      = (int) $_POST['id_user'];
     $nama_lengkap = mysqli_real_escape_string($koneksi, trim($_POST['nama_lengkap']));
@@ -73,9 +76,10 @@ if (isset($_POST['edit'])) {
     }
 }
 
+// 3. HAPUS USER
 if (isset($_GET['hapus'])) {
     $id_hapus = (int) $_GET['hapus'];
-    if ($id_hapus == $_SESSION['id_user']) {
+    if ($id_hapus === $id_login) {
         $pesan = "Akun yang sedang login tidak bisa dihapus!";
         $tipe_pesan = "warning";
     } else {
@@ -88,6 +92,7 @@ if (isset($_GET['hapus'])) {
     }
 }
 
+// Ambil data untuk mode edit
 $data_edit = null;
 if (isset($_GET['edit'])) {
     $id_edit = (int) $_GET['edit'];
@@ -95,6 +100,7 @@ if (isset($_GET['edit'])) {
     $data_edit = mysqli_fetch_assoc($q_edit);
 }
 
+// Ambil semua data user
 $daftar_user = mysqli_query($koneksi, "SELECT id_user, username, nama_lengkap, role, divisi FROM user ORDER BY id_user DESC");
 ?>
 <!DOCTYPE html>
@@ -107,56 +113,48 @@ $daftar_user = mysqli_query($koneksi, "SELECT id_user, username, nama_lengkap, r
     <link rel="stylesheet" href="../asset/css/bootstrap.min.css">
 </head>
 
-<body class="bg-body-tertiary">
+<body class="bg-light text-dark">
+
+    <!-- Navbar Khusus HP -->
+    <nav class="navbar navbar-light bg-white border-bottom d-md-none px-3 py-2 sticky-top">
+        <span class="navbar-brand fw-bold mb-0 fs-6">PRESENSI</span>
+        <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="offcanvas" data-bs-target="#sidebarMenu">
+            Menu
+        </button>
+    </nav>
 
     <div class="container-fluid">
-        <div class="row min-vh-100">
-        
-            <div class="col-md-3 col-lg-2 offcanvas-md offcanvas-start bg-white border-end p-0" tabindex="-1" id="sidebarMenu">
+        <div class="row">
+            <!-- Sidebar Murni Bootstrap -->
+            <div class="col-md-3 col-lg-2 offcanvas-md offcanvas-start bg-white border-end min-vh-100 p-0" tabindex="-1" id="sidebarMenu">
                 <div class="offcanvas-header border-bottom d-md-none">
-                    <div>
-                        <h6 class="offcanvas-title fw-bold mb-0">PRESENSI</h6>
-                        <small class="text-muted">Panel Administrator</small>
-                    </div>
+                    <h6 class="offcanvas-title fw-bold mb-0">PRESENSI</h6>
                     <button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-bs-target="#sidebarMenu"></button>
                 </div>
 
                 <div class="p-3 border-bottom d-none d-md-block">
                     <div class="fw-bold text-dark fs-6">PRESENSI</div>
-                    <div class="text-muted small">Panel Administrator</div>
+                    <small class="text-muted">Panel Administrator</small>
                 </div>
 
                 <div class="p-3">
                     <ul class="nav nav-pills flex-column gap-1">
                         <li class="nav-item">
                             <a href="dashboard.php" class="nav-link text-dark d-flex align-items-center gap-2">
-                                <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                    <rect x="3" y="3" width="7" height="7" />
-                                    <rect x="14" y="3" width="7" height="7" />
-                                    <rect x="14" y="14" width="7" height="7" />
-                                    <rect x="3" y="14" width="7" height="7" />
-                                </svg>
+                                <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
                                 Dashboard
                             </a>
                         </li>
                         <li class="nav-item">
                             <a href="kelolauser.php" class="nav-link active d-flex align-items-center gap-2">
-                                <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                                    <circle cx="9" cy="7" r="4" />
-                                    <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-                                    <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-                                </svg>
+                                <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
                                 Data Pegawai
                             </a>
                         </li>
                         <li class="nav-item">
                             <a href="kelola_izin.php" class="nav-link text-dark d-flex align-items-center justify-content-between">
                                 <span class="d-flex align-items-center gap-2">
-                                    <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                                        <polyline points="14 2 14 8 20 8" />
-                                    </svg>
+                                    <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
                                     Perizinan
                                 </span>
                                 <?php if ($total_izin_pending > 0): ?>
@@ -166,30 +164,19 @@ $daftar_user = mysqli_query($koneksi, "SELECT id_user, username, nama_lengkap, r
                         </li>
                         <li class="nav-item">
                             <a href="laporan.php" class="nav-link text-dark d-flex align-items-center gap-2">
-                                <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                    <line x1="18" y1="20" x2="18" y2="10" />
-                                    <line x1="12" y1="20" x2="12" y2="4" />
-                                    <line x1="6" y1="20" x2="6" y2="14" />
-                                </svg>
+                                <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
                                 Rekap Laporan
                             </a>
                         </li>
                         <li class="nav-item">
                             <a href="pengaturan.php" class="nav-link text-dark d-flex align-items-center gap-2">
-                                <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                    <circle cx="12" cy="12" r="3" />
-                                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                                </svg>
+                                <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
                                 Pengaturan
                             </a>
                         </li>
                         <li class="nav-item mt-3 pt-3 border-top">
                             <a href="../logout.php" class="nav-link text-danger d-flex align-items-center gap-2">
-                                <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-                                    <polyline points="16 17 21 12 16 7" />
-                                    <line x1="21" y1="12" x2="9" y2="12" />
-                                </svg>
+                                <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
                                 Keluar
                             </a>
                         </li>
@@ -197,24 +184,19 @@ $daftar_user = mysqli_query($koneksi, "SELECT id_user, username, nama_lengkap, r
                 </div>
             </div>
 
-            <!-- Konten Utama -->
-            <div class="col-12 col-md-9 col-lg-10 px-0 d-flex flex-column">
-                <!-- Header Atas -->
+            <!-- Area Konten -->
+            <div class="col-md-9 col-lg-10 p-0">
+                <!-- Topbar -->
                 <header class="bg-white border-bottom px-3 px-md-4 py-3 d-flex justify-content-between align-items-center">
-                    <div class="d-flex align-items-center gap-2">
-                        <button type="button" class="btn btn-outline-secondary btn-sm d-md-none"
-                            data-bs-toggle="offcanvas" data-bs-target="#sidebarMenu">
-                            Menu
-                        </button>
-                        <div>
-                            <h5 class="mb-0 fw-bold text-dark">Data Pegawai</h5>
-                            <div class="text-muted small">Kelola akun pegawai & peserta PKL</div>
-                        </div>
+                    <div>
+                        <h6 class="fw-bold mb-0">Data Pegawai</h6>
+                        <small class="text-muted">Kelola akun pegawai & peserta PKL</small>
                     </div>
-
-                    <span class="badge bg-light text-dark border px-3 py-2 fw-normal">
-                        Admin: <strong><?= htmlspecialchars($nama_admin); ?></strong>
-                    </span>
+                    <div>
+                        <span class="badge bg-light text-dark border px-3 py-2 fw-normal">
+                            Admin: <strong><?= htmlspecialchars($nama_admin); ?></strong>
+                        </span>
+                    </div>
                 </header>
 
                 <!-- Isi Halaman -->
@@ -226,13 +208,14 @@ $daftar_user = mysqli_query($koneksi, "SELECT id_user, username, nama_lengkap, r
                         </div>
                     <?php endif; ?>
 
-                    <div class="row g-4">
+                    <div class="row g-3 g-md-4">
                         <!-- Form Tambah / Edit -->
                         <div class="col-12 col-xl-4">
-                            <div class="card border-0 shadow-sm rounded-3">
+                            <div class="card rounded-2">
+                                <div class="card-header bg-white py-3">
+                                    <span class="fw-bold"><?= $data_edit ? "Edit Data User" : "Tambah User Baru"; ?></span>
+                                </div>
                                 <div class="card-body p-3 p-md-4">
-                                    <h6 class="fw-bold mb-3"><?= $data_edit ? "Edit Data User" : "Tambah User Baru"; ?></h6>
-
                                     <form method="POST">
                                         <?php if ($data_edit) : ?>
                                             <input type="hidden" name="id_user" value="<?= $data_edit['id_user']; ?>">
@@ -260,13 +243,13 @@ $daftar_user = mysqli_query($koneksi, "SELECT id_user, username, nama_lengkap, r
                                         <div class="mb-3">
                                             <label class="form-label small fw-medium">Role</label>
                                             <select name="role" class="form-select" required>
-                                                <option value="user" <?= (($data_edit['role'] ?? '') == 'user') ? 'selected' : ''; ?>>user (Pegawai / PKL)</option>
+                                                <option value="user" <?= (($data_edit['role'] ?? '') == 'user') ? 'selected' : ''; ?>>user</option>
                                                 <option value="admin" <?= (($data_edit['role'] ?? '') == 'admin') ? 'selected' : ''; ?>>admin</option>
                                             </select>
                                         </div>
 
                                         <div class="mb-3">
-                                            <label class="form-label small fw-medium">Divisi / Unit</label>
+                                            <label class="form-label small fw-medium">Divisi</label>
                                             <input type="text" name="divisi" class="form-control"
                                                 value="<?= htmlspecialchars($data_edit['divisi'] ?? ''); ?>" required>
                                         </div>
@@ -282,52 +265,60 @@ $daftar_user = mysqli_query($koneksi, "SELECT id_user, username, nama_lengkap, r
                             </div>
                         </div>
 
-                        <!-- Tabel Daftar User -->
+                        <!-- Tabel Daftar User dengan Scroll -->
                         <div class="col-12 col-xl-8">
-                            <div class="card border-0 shadow-sm rounded-3">
-                                <div class="card-body p-3 p-md-4">
-                                    <div class="d-flex justify-content-between align-items-center mb-3">
-                                        <h6 class="fw-bold mb-0">Daftar Akun Pegawai & PKL</h6>
-                                    </div>
-
-                                    <div class="table-responsive">
-                                        <table class="table table-hover align-middle mb-0 text-nowrap">
-                                            <thead class="table-light">
+                            <div class="card rounded-2">
+                                <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                                    <span class="fw-bold">Daftar Akun Pegawai</span>
+                                </div>
+                                <div class="table-responsive" style="max-height: 430px; overflow-y: auto;">
+                                    <table class="table table-hover align-middle text-nowrap mb-0">
+                                        <thead class="table-light sticky-top">
+                                            <tr>
+                                                <th class="ps-3">No</th>
+                                                <th>Nama Pegawai</th>
+                                                <th>Username</th>
+                                                <th>Divisi</th>
+                                                <th>Role</th>
+                                                <th>Aksi</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <?php $no = 1;
+                                            while ($row = mysqli_fetch_assoc($daftar_user)) :
+                                                $is_self = ((int) $row['id_user'] === $id_login);
+                                            ?>
                                                 <tr>
-                                                    <th>No</th>
-                                                    <th>Nama Pegawai</th>
-                                                    <th>Username</th>
-                                                    <th>Divisi</th>
-                                                    <th>Role</th>
-                                                    <th>Aksi</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                <?php $no = 1;
-                                                while ($row = mysqli_fetch_assoc($daftar_user)) : ?>
-                                                    <tr>
-                                                        <td><?= $no++; ?></td>
-                                                        <td class="fw-medium"><?= htmlspecialchars($row['nama_lengkap']); ?></td>
-                                                        <td><?= htmlspecialchars($row['username']); ?></td>
-                                                        <td><?= htmlspecialchars($row['divisi']); ?></td>
-                                                        <td>
-                                                            <span class="badge <?= $row['role'] == 'admin' ? 'bg-primary-subtle text-primary border border-primary-subtle' : 'bg-secondary-subtle text-secondary border'; ?>">
-                                                                <?= htmlspecialchars($row['role']); ?>
-                                                            </span>
-                                                        </td>
-                                                        <td>
-                                                            <div class="d-flex gap-1">
-                                                                <a href="kelolauser.php?edit=<?= $row['id_user']; ?>" class="btn btn-sm btn-outline-primary">Edit</a>
+                                                    <td class="ps-3 text-muted"><?= $no++; ?></td>
+                                                    <td class="fw-medium">
+                                                        <?= htmlspecialchars($row['nama_lengkap']); ?>
+                                                        <?php if ($is_self) : ?>
+                                                            <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle ms-1">Akun Anda</span>
+                                                        <?php endif; ?>
+                                                    </td>
+                                                    <td><?= htmlspecialchars($row['username']); ?></td>
+                                                    <td><?= htmlspecialchars($row['divisi'] ?? '-'); ?></td>
+                                                    <td>
+                                                        <span class="badge <?= $row['role'] == 'admin' ? 'bg-primary-subtle text-primary border border-primary-subtle' : 'bg-secondary-subtle text-secondary border'; ?>">
+                                                            <?= htmlspecialchars($row['role']); ?>
+                                                        </span>
+                                                    </td>
+                                                    <td>
+                                                        <div class="d-flex gap-1">
+                                                            <a href="kelolauser.php?edit=<?= $row['id_user']; ?>" class="btn btn-sm btn-outline-primary">Edit</a>
+                                                            <?php if ($is_self) : ?>
+                                                                <button type="button" class="btn btn-sm btn-outline-secondary" disabled>Hapus</button>
+                                                            <?php else : ?>
                                                                 <a href="kelolauser.php?hapus=<?= $row['id_user']; ?>"
                                                                     class="btn btn-sm btn-outline-danger"
                                                                     onclick="return confirm('Yakin ingin menghapus user ini?')">Hapus</a>
-                                                            </div>
-                                                        </td>
-                                                    </tr>
-                                                <?php endwhile; ?>
-                                            </tbody>
-                                        </table>
-                                    </div>
+                                                            <?php endif; ?>
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            <?php endwhile; ?>
+                                        </tbody>
+                                    </table>
                                 </div>
                             </div>
                         </div>
