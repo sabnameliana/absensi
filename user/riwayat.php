@@ -30,6 +30,14 @@ if (!$me || $status_user !== 'aktif') {
 $nama_user   = $me['nama_lengkap'] ?? 'Pegawai';
 $divisi_user = $me['divisi'] ?? '-';
 
+// Ambil jam keluar baku dari pengaturan
+$q_set = mysqli_query($koneksi, "SELECT jam_keluar_baku FROM pengaturan ORDER BY id_pengaturan ASC LIMIT 1");
+$set = $q_set ? mysqli_fetch_assoc($q_set) : null;
+$jam_keluar_baku = $set['jam_keluar_baku'] ?? '16:00:00';
+if (strlen($jam_keluar_baku) === 5) {
+    $jam_keluar_baku .= ':00';
+}
+
 // Badge izin pending
 $sp = $koneksi->prepare("SELECT COUNT(*) AS total FROM perizinan WHERE id_user = ? AND status = 'pending'");
 $sp->bind_param("i", $id_user);
@@ -51,6 +59,10 @@ $sr = $koneksi->prepare("
 $sr->bind_param("iii", $id_user, $bulan, $tahun);
 $sr->execute();
 $riwayat = $sr->get_result()->fetch_all(MYSQLI_ASSOC);
+
+$hari_ini = date('Y-m-d');
+$jam_sekarang = date('H:i:s');
+$batas_pulang_ts = strtotime($jam_keluar_baku);
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -168,16 +180,15 @@ $riwayat = $sr->get_result()->fetch_all(MYSQLI_ASSOC);
 
                     <!-- Tabel Riwayat -->
                     <div class="card rounded-2">
-                        <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                        <div class="card-header bg-white py-3">
                             <span class="fw-bold">Riwayat <?= $nama_bulan[$bulan] . ' ' . $tahun; ?></span>
-                            <span class="text-muted small"><?= count($riwayat); ?> data</span>
                         </div>
-                        <div class="table-responsive">
-                            <table class="table table-hover align-middle text-nowrap mb-0">
-                                <thead class="table-light">
+                        <div class="table-responsive" style="max-height: 430px; overflow-y: auto;">
+                            <table class="table table-hover align-middle mb-0">
+                                <thead class="table-light sticky-top">
                                     <tr>
-                                        <th class="ps-3">No</th>
-                                        <th>Tanggal</th>
+                                        <th>No</th>
+                                        <th >Tanggal</th>
                                         <th>Jam Masuk</th>
                                         <th>Jam Keluar</th>
                                         <th>Status</th>
@@ -186,19 +197,48 @@ $riwayat = $sr->get_result()->fetch_all(MYSQLI_ASSOC);
                                 <tbody>
                                     <?php if (count($riwayat) > 0): ?>
                                         <?php $no = 1; foreach ($riwayat as $row): ?>
+                                            <?php
+                                            $jam_keluar = $row['jam_keluar'] ?? '';
+                                            $tgl_row = $row['tanggal'];
+
+                                            $pulang_awal = false;
+                                            if ($jam_keluar !== '') {
+                                                $jam_keluar_norm = strlen($jam_keluar) === 5 ? $jam_keluar . ':00' : $jam_keluar;
+                                                $pulang_awal = strtotime($jam_keluar_norm) < $batas_pulang_ts;
+                                            }
+
+                                            $tidak_absen_pulang = false;
+                                            if ($jam_keluar === '' && $row['status'] !== 'alpha') {
+                                                if ($tgl_row < $hari_ini) {
+                                                    $tidak_absen_pulang = true;
+                                                } elseif ($tgl_row === $hari_ini && strtotime($jam_sekarang) > $batas_pulang_ts) {
+                                                    $tidak_absen_pulang = true;
+                                                }
+                                            }
+                                            ?>
                                             <tr>
-                                                <td class="ps-3 text-muted"><?= $no++; ?></td>
-                                                <td><?= date('d/m/Y', strtotime($row['tanggal'])); ?></td>
-                                                <td><?= htmlspecialchars($row['jam_masuk'] ?? '-'); ?></td>
-                                                <td><?= htmlspecialchars($row['jam_keluar'] ?? '-'); ?></td>
+                                                <td class="ps-3 text-center text-muted"><?= $no++; ?></td>
+                                                <td class="text-nowrap"><?= date('d/m/Y', strtotime($tgl_row)); ?></td>
+                                                <td class="text-nowrap"><?= htmlspecialchars($row['jam_masuk'] ?? '-'); ?></td>
+                                                <td class="text-nowrap"><?= htmlspecialchars($jam_keluar !== '' ? $jam_keluar : '-'); ?></td>
                                                 <td>
-                                                    <?php if ($row['status'] === 'hadir'): ?>
-                                                        <span class="badge bg-success-subtle text-success border border-success-subtle">Hadir</span>
-                                                    <?php elseif ($row['status'] === 'telat'): ?>
-                                                        <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">Telat</span>
-                                                    <?php else: ?>
-                                                        <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Alpha</span>
-                                                    <?php endif; ?>
+                                                    <div class="d-flex flex-wrap gap-1">
+                                                        <?php if ($row['status'] === 'hadir'): ?>
+                                                            <span class="badge bg-success-subtle text-success border border-success-subtle">Hadir</span>
+                                                        <?php elseif ($row['status'] === 'telat'): ?>
+                                                            <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">Telat</span>
+                                                        <?php else: ?>
+                                                            <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Alpha</span>
+                                                        <?php endif; ?>
+
+                                                        <?php if ($pulang_awal): ?>
+                                                            <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle">Pulang Awal</span>
+                                                        <?php endif; ?>
+
+                                                        <?php if ($tidak_absen_pulang): ?>
+                                                            <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle">Tidak Absen Pulang</span>
+                                                        <?php endif; ?>
+                                                    </div>
                                                 </td>
                                             </tr>
                                         <?php endforeach; ?>

@@ -1,7 +1,7 @@
 <?php
 session_start();
 date_default_timezone_set('Asia/Jakarta');
-include '../config/koneksi.php';
+include '../config/koneksi.php'; // Ubah jadi '../koneksi.php' jika file ada di luar folder config
 
 if (!isset($_SESSION['id_user']) || $_SESSION['role'] !== 'user') {
     header("Location: ../index.php");
@@ -67,6 +67,16 @@ function cek_libur($koneksi, $tanggal, $hari_kerja)
 }
 $ket_libur = cek_libur($koneksi, $hari_ini, $hari_kerja);
 
+// Hanya izin/sakit berstatus 'approved' yang menandai hari ini sebagai izin
+$izin_hari_ini = null;
+$si_h = $koneksi->prepare("SELECT jenis, tanggal_selesai FROM perizinan
+                           WHERE id_user = ? AND status = 'approved' AND ? BETWEEN tanggal_mulai AND tanggal_selesai
+                           LIMIT 1");
+$si_h->bind_param("is", $id_user, $hari_ini);
+$si_h->execute();
+$izin_hari_ini = $si_h->get_result()->fetch_assoc();
+
+// Presensi hari ini
 function ambil_presensi_hari_ini($koneksi, $id_user, $hari_ini)
 {
     $s = $koneksi->prepare("SELECT * FROM presensi WHERE id_user = ? AND tanggal = ? LIMIT 1");
@@ -81,17 +91,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['aksi'])) {
     $lat  = $_POST['lat'] ?? '';
     $lng  = $_POST['lng'] ?? '';
     $flash = ['tipe' => 'danger', 'pesan' => 'Permintaan tidak valid.'];
+    $presensi = ambil_presensi_hari_ini($koneksi, $id_user, $hari_ini);
 
     if ($lat_kantor === null || $lng_kantor === null) {
         $flash['pesan'] = 'Lokasi kantor belum diatur oleh admin. Hubungi administrator.';
-    } elseif ($aksi === 'masuk' && $ket_libur !== null) {
+    } elseif ($aksi === 'masuk' && $izin_hari_ini && !$presensi) {
+        $flash = ['tipe' => 'warning', 'pesan' => 'Pengajuan ' . $izin_hari_ini['jenis'] . ' kamu hari ini sudah disetujui, jadi tidak perlu absen masuk.'];
+    } elseif ($aksi === 'masuk' && $ket_libur !== null && !$presensi) {
         $flash = ['tipe' => 'warning', 'pesan' => 'Hari ini libur (' . $ket_libur . '), presensi masuk tidak diperlukan.'];
     } elseif (!is_numeric($lat) || !is_numeric($lng)) {
         $flash['pesan'] = 'Lokasi kamu tidak terbaca. Aktifkan GPS/izin lokasi lalu coba lagi.';
     } else {
         $jarak = hitung_jarak((float) $lat, (float) $lng, $lat_kantor, $lng_kantor);
         $koordinat = $lat . ',' . $lng;
-        $presensi = ambil_presensi_hari_ini($koneksi, $id_user, $hari_ini);
 
         if ($jarak > $radius) {
             $flash['pesan'] = 'Kamu berada di luar area kantor (jarak ' . round($jarak) . ' m, maksimal ' . $radius . ' m). Presensi ditolak.';
@@ -134,26 +146,39 @@ unset($_SESSION['flash']);
 
 $presensi_hari_ini = ambil_presensi_hari_ini($koneksi, $id_user, $hari_ini);
 
-if (!$presensi_hari_ini && $ket_libur !== null) {
-    $mode = 'libur';
-    $teks_status = 'Hari Libur';
-    $warna_status = 'text-secondary';
-    $petunjuk = $ket_libur . ' - tidak perlu absen hari ini. Selamat beristirahat!';
-} elseif (!$presensi_hari_ini) {
-    $mode = 'masuk';
-    $teks_status = 'Belum Absen';
-    $warna_status = 'text-danger';
-    $petunjuk = 'Tekan tombol di bawah saat kamu sudah berada di kantor.';
-} elseif (empty($presensi_hari_ini['jam_keluar'])) {
+// Prioritas mode:
+// 1. Jika sudah absen masuk dan belum absen keluar -> tetap izinkan absen keluar (meski izin disetujui hari ini)
+// 2. Jika sudah absen keluar -> selesai
+// 3. Jika belum absen masuk & hari libur -> libur
+// 4. Jika belum absen masuk & izin disetujui -> izin
+// 5. Selain itu -> absen masuk
+if ($presensi_hari_ini && empty($presensi_hari_ini['jam_keluar'])) {
     $mode = 'keluar';
     $teks_status = $presensi_hari_ini['status'] === 'telat' ? 'Sudah Masuk (Telat)' : 'Sudah Masuk';
     $warna_status = $presensi_hari_ini['status'] === 'telat' ? 'text-warning' : 'text-success';
-    $petunjuk = 'Jangan lupa absen keluar saat pulang.';
-} else {
+    $petunjuk = $izin_hari_ini
+        ? 'Izin/sakit hari ini sudah disetujui, namun kamu tetap bisa melakukan absen keluar.'
+        : 'Jangan lupa absen keluar saat pulang.';
+} elseif ($presensi_hari_ini && !empty($presensi_hari_ini['jam_keluar'])) {
     $mode = 'selesai';
     $teks_status = 'Presensi Selesai';
     $warna_status = 'text-primary';
     $petunjuk = 'Presensi hari ini sudah lengkap. Terima kasih!';
+} elseif ($ket_libur !== null) {
+    $mode = 'libur';
+    $teks_status = 'Hari Libur';
+    $warna_status = 'text-secondary';
+    $petunjuk = $ket_libur . ' - tidak perlu absen hari ini. Selamat beristirahat!';
+} elseif ($izin_hari_ini) {
+    $mode = 'izin';
+    $teks_status = ucfirst($izin_hari_ini['jenis']) . ' Disetujui';
+    $warna_status = 'text-primary';
+    $petunjuk = 'Kamu sedang ' . $izin_hari_ini['jenis'] . ' sampai ' . date('d/m/Y', strtotime($izin_hari_ini['tanggal_selesai'])) . '. Tidak perlu absen.';
+} else {
+    $mode = 'masuk';
+    $teks_status = 'Belum Absen';
+    $warna_status = 'text-danger';
+    $petunjuk = 'Tekan tombol di bawah saat kamu sudah berada di kantor.';
 }
 
 // Badge izin pending
@@ -361,6 +386,7 @@ $tanggal_label = $nama_hari[(int) date('w')] . ', ' . date('d') . ' ' . $nama_bu
                     <div class="card rounded-2">
                         <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                             <span class="fw-bold">Rekap <?= $nama_bulan[$bulan] . ' ' . $tahun; ?></span>
+                            <a href="riwayat.php?periode=<?= htmlspecialchars($periode); ?>" class="btn btn-sm btn-outline-primary">Lihat Detail Riwayat</a>
                         </div>
                         <div class="card-body p-3 p-md-4">
                             <div class="row g-4 align-items-center">
@@ -478,6 +504,7 @@ $tanggal_label = $nama_hari[(int) date('w')] . ', ' . date('d') . ' ' . $nama_bu
 
             btnLokasi.addEventListener('click', cekLokasi);
 
+            // Saat tombol absen ditekan, ambil lokasi terbaru lalu kirim (server tetap memvalidasi radius)
             btnAbsen.addEventListener('click', () => {
                 btnAbsen.disabled = true;
                 btnAbsen.textContent = 'Memproses...';
