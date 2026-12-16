@@ -1,16 +1,22 @@
 <?php
 session_start();
-include '../config/koneksi.php'; // Ubah jadi '../koneksi.php' jika file ada di luar folder config
+include '../config/koneksi.php';
 
 if (!isset($_SESSION['id_user']) || $_SESSION['role'] !== 'admin') {
-    header("Location: ../login.php");
+    header("Location: ../index.php");
     exit;
+}
+
+// Pastikan kolom status_akun tersedia
+$cek_kolom = mysqli_query($koneksi, "SHOW COLUMNS FROM user LIKE 'status_akun'");
+if ($cek_kolom && mysqli_num_rows($cek_kolom) === 0) {
+    mysqli_query($koneksi, "ALTER TABLE user ADD COLUMN status_akun ENUM('aktif', 'nonaktif') NOT NULL DEFAULT 'aktif'");
 }
 
 $hari_ini = date('Y-m-d');
 
-// 1. Hitung Total Pegawai (Termasuk Admin)
-$q_pegawai = mysqli_query($koneksi, "SELECT COUNT(*) AS total FROM user");
+// 1. Hitung Total Pegawai Aktif (Hanya role 'user', Admin tidak dihitung)
+$q_pegawai = mysqli_query($koneksi, "SELECT COUNT(*) AS total FROM user WHERE role = 'user' AND status_akun = 'aktif'");
 $total_pegawai = mysqli_fetch_assoc($q_pegawai)['total'];
 
 // 2. Hitung Hadir Tepat Waktu Hari Ini
@@ -30,7 +36,7 @@ $q_absen_hari_ini = mysqli_query($koneksi, "
     SELECT p.*, u.nama_lengkap, u.divisi 
     FROM presensi p 
     JOIN user u ON p.id_user = u.id_user 
-    WHERE p.tanggal = '$hari_ini' 
+    WHERE p.tanggal = '$hari_ini' AND u.role = 'user'
     ORDER BY p.jam_masuk ASC
 ");
 ?>
@@ -56,7 +62,7 @@ $q_absen_hari_ini = mysqli_query($koneksi, "
 
     <div class="container-fluid">
         <div class="row">
-            <!-- Sidebar Murni Bootstrap -->
+            <!-- Sidebar -->
             <div class="col-md-3 col-lg-2 offcanvas-md offcanvas-start bg-white border-end min-vh-100 p-0" tabindex="-1" id="sidebarMenu">
                 <div class="offcanvas-header border-bottom d-md-none">
                     <h6 class="offcanvas-title fw-bold mb-0">PRESENSI</h6>

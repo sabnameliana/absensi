@@ -1,10 +1,16 @@
 <?php
 session_start();
-include '../config/koneksi.php'; // Ubah jadi '../koneksi.php' jika file ada di luar folder config
+include '../config/koneksi.php';
 
 if (!isset($_SESSION['id_user']) || $_SESSION['role'] !== 'admin') {
-    header("Location: ../login.php");
+    header("Location: ../index.php");
     exit;
+}
+
+// Pastikan kolom status_akun tersedia
+$cek_kolom = mysqli_query($koneksi, "SHOW COLUMNS FROM user LIKE 'status_akun'");
+if ($cek_kolom && mysqli_num_rows($cek_kolom) === 0) {
+    mysqli_query($koneksi, "ALTER TABLE user ADD COLUMN status_akun ENUM('aktif', 'nonaktif') NOT NULL DEFAULT 'aktif'");
 }
 
 // Hitung Izin Pending untuk Badge Sidebar
@@ -32,13 +38,13 @@ $nama_bulan = [
     9 => 'September', 10 => 'Oktober', 11 => 'November', 12 => 'Desember'
 ];
 
-// 1. Ambil Data Rekapitulasi per Pegawai dalam 1 Bulan (Semua Role)
+// Ambil Data Rekapitulasi per Pegawai dalam 1 Bulan (Khusus Role 'user', Admin tidak ditampilkan)
 $q_rekap = mysqli_query($koneksi, "
     SELECT 
         u.id_user,
         u.nama_lengkap,
         u.divisi,
-        u.role,
+        u.status_akun,
         SUM(CASE WHEN p.status = 'hadir' THEN 1 ELSE 0 END) AS total_hadir,
         SUM(CASE WHEN p.status = 'telat' THEN 1 ELSE 0 END) AS total_telat,
         SUM(CASE WHEN p.status = 'alpha' THEN 1 ELSE 0 END) AS total_alpha,
@@ -55,27 +61,15 @@ $q_rekap = mysqli_query($koneksi, "
         ON u.id_user = p.id_user 
         AND MONTH(p.tanggal) = '$bulan' 
         AND YEAR(p.tanggal) = '$tahun'
-    GROUP BY u.id_user, u.nama_lengkap, u.divisi, u.role
+    WHERE u.role = 'user'
+    GROUP BY u.id_user, u.nama_lengkap, u.divisi, u.status_akun
+    HAVING u.status_akun = 'aktif' OR (total_hadir + total_telat + total_alpha + total_izin) > 0
     ORDER BY u.nama_lengkap ASC
 ");
 
 $data_rekap = [];
 while ($r = mysqli_fetch_assoc($q_rekap)) {
     $data_rekap[] = $r;
-}
-
-// 2. Ambil Data Rincian Log Harian dalam Bulan Terpilih
-$q_detail = mysqli_query($koneksi, "
-    SELECT p.*, u.nama_lengkap, u.divisi 
-    FROM presensi p
-    JOIN user u ON p.id_user = u.id_user
-    WHERE MONTH(p.tanggal) = '$bulan' AND YEAR(p.tanggal) = '$tahun'
-    ORDER BY p.tanggal DESC, p.jam_masuk ASC
-");
-
-$data_detail = [];
-while ($d = mysqli_fetch_assoc($q_detail)) {
-    $data_detail[] = $d;
 }
 ?>
 <!DOCTYPE html>
@@ -88,7 +82,7 @@ while ($d = mysqli_fetch_assoc($q_detail)) {
 </head>
 <body class="bg-light text-dark">
 
-<!-- ================= TAMPILAN LAYAR WEB (SEPERTI SEBELUMNYA) ================= -->
+<!-- ================= TAMPILAN LAYAR WEB ================= -->
 <div class="d-print-none">
     <!-- Navbar Khusus HP -->
     <nav class="navbar navbar-light bg-white border-bottom d-md-none px-3 py-2 sticky-top">
@@ -150,7 +144,9 @@ while ($d = mysqli_fetch_assoc($q_detail)) {
                             </a>
                         </li>
                         <li class="nav-item mt-3 pt-3 border-top">
-                            <a href="../logout.php" class="nav-link text-danger d-flex align-items-center gap-2">
+                            <a href="../logout.php"
+                                class="nav-link text-danger d-flex align-items-center gap-2"
+                                onclick="return confirm('Yakin ingin keluar dari akun?');">
                                 <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
                                 Keluar
                             </a>
@@ -192,14 +188,15 @@ while ($d = mysqli_fetch_assoc($q_detail)) {
                         </div>
                     </div>
 
-                    <!-- Tabel 1: Rekapitulasi Total per Pegawai (Tampilan Web) -->
-                    <div class="card rounded-2 mb-4">
-                        <div class="card-header bg-white py-3">
+                    <!-- Tabel Rekapitulasi Total per Pegawai (Tinggi dibatasi ~10 baris + scroll) -->
+                    <div class="card rounded-2">
+                        <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                             <span class="fw-bold">Rekapitulasi Kehadiran Pegawai (<?= $nama_bulan[$bulan] . ' ' . $tahun; ?>)</span>
+                            <small class="text-muted">Total: <?= count($data_rekap); ?> Pegawai</small>
                         </div>
-                        <div class="table-responsive">
+                        <div class="table-responsive" style="max-height: 480px; overflow-y: auto;">
                             <table class="table table-hover align-middle text-nowrap mb-0">
-                                <thead class="table-light">
+                                <thead class="table-light sticky-top">
                                     <tr>
                                         <th class="ps-3">No</th>
                                         <th>Nama Pegawai</th>
@@ -219,8 +216,8 @@ while ($d = mysqli_fetch_assoc($q_detail)) {
                                             <td class="ps-3 text-muted"><?= $no++; ?></td>
                                             <td class="fw-medium">
                                                 <?= htmlspecialchars($row['nama_lengkap']); ?>
-                                                <?php if ($row['role'] === 'admin'): ?>
-                                                    <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle ms-1">Admin</span>
+                                                <?php if ($row['status_akun'] === 'nonaktif'): ?>
+                                                    <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle ms-1">Nonaktif</span>
                                                 <?php endif; ?>
                                             </td>
                                             <td><?= htmlspecialchars($row['divisi'] ?? '-'); ?></td>
@@ -250,57 +247,6 @@ while ($d = mysqli_fetch_assoc($q_detail)) {
                             </table>
                         </div>
                     </div>
-
-                    <!-- Tabel 2: Rincian Log Harian (Tampilan Web) -->
-                    <div class="card rounded-2">
-                        <div class="card-header bg-white py-3">
-                            <span class="fw-bold">Rincian Log Presensi Harian</span>
-                        </div>
-                        <div class="table-responsive">
-                            <table class="table table-hover align-middle text-nowrap mb-0">
-                                <thead class="table-light">
-                                    <tr>
-                                        <th class="ps-3">No</th>
-                                        <th>Tanggal</th>
-                                        <th>Nama Pegawai</th>
-                                        <th>Divisi</th>
-                                        <th>Jam Masuk</th>
-                                        <th>Jam Keluar</th>
-                                        <th>Status</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <?php if (count($data_detail) > 0): ?>
-                                        <?php $no = 1; foreach ($data_detail as $log): ?>
-                                        <tr>
-                                            <td class="ps-3 text-muted"><?= $no++; ?></td>
-                                            <td><?= date('d/m/Y', strtotime($log['tanggal'])); ?></td>
-                                            <td class="fw-medium"><?= htmlspecialchars($log['nama_lengkap']); ?></td>
-                                            <td><?= htmlspecialchars($log['divisi'] ?? '-'); ?></td>
-                                            <td><?= $log['jam_masuk']; ?></td>
-                                            <td><?= $log['jam_keluar'] ?? '<span class="text-muted">-</span>'; ?></td>
-                                            <td>
-                                                <?php if ($log['status'] === 'hadir'): ?>
-                                                    <span class="badge bg-success-subtle text-success border border-success-subtle">Hadir</span>
-                                                <?php elseif ($log['status'] === 'telat'): ?>
-                                                    <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">Telat</span>
-                                                <?php else: ?>
-                                                    <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Alpha</span>
-                                                <?php endif; ?>
-                                            </td>
-                                        </tr>
-                                        <?php endforeach; ?>
-                                    <?php else: ?>
-                                        <tr>
-                                            <td colspan="7" class="text-center text-muted py-4">
-                                                Tidak ada riwayat presensi pada bulan <?= $nama_bulan[$bulan] . ' ' . $tahun; ?>.
-                                            </td>
-                                        </tr>
-                                    <?php endif; ?>
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
                 </main>
             </div>
         </div>
@@ -314,8 +260,7 @@ while ($d = mysqli_fetch_assoc($q_detail)) {
         <div>Periode: <?= $nama_bulan[$bulan] . ' ' . $tahun; ?></div>
     </div>
 
-    <h6 class="fw-bold mb-2">A. Rekapitulasi Bulanan</h6>
-    <table class="table table-bordered table-sm align-middle mb-4">
+    <table class="table table-bordered table-sm align-middle mb-5">
         <thead class="table-light">
             <tr>
                 <th class="text-center" width="40">No</th>
@@ -334,7 +279,10 @@ while ($d = mysqli_fetch_assoc($q_detail)) {
                 <?php $total_masuk = (int)$row['total_hadir'] + (int)$row['total_telat']; ?>
                 <tr>
                     <td class="text-center"><?= $no++; ?></td>
-                    <td><?= htmlspecialchars($row['nama_lengkap']); ?></td>
+                    <td>
+                        <?= htmlspecialchars($row['nama_lengkap']); ?>
+                        <?= $row['status_akun'] === 'nonaktif' ? ' (Nonaktif)' : ''; ?>
+                    </td>
                     <td><?= htmlspecialchars($row['divisi'] ?? '-'); ?></td>
                     <td class="text-center"><?= $row['total_hadir']; ?></td>
                     <td class="text-center"><?= $row['total_telat']; ?></td>
@@ -345,38 +293,6 @@ while ($d = mysqli_fetch_assoc($q_detail)) {
                 <?php endforeach; ?>
             <?php else: ?>
                 <tr><td colspan="8" class="text-center">Belum ada data pegawai.</td></tr>
-            <?php endif; ?>
-        </tbody>
-    </table>
-
-    <h6 class="fw-bold mb-2">B. Rincian Log Harian</h6>
-    <table class="table table-bordered table-sm align-middle mb-5">
-        <thead class="table-light">
-            <tr>
-                <th class="text-center" width="40">No</th>
-                <th>Tanggal</th>
-                <th>Nama Pegawai</th>
-                <th>Divisi</th>
-                <th class="text-center">Jam Masuk</th>
-                <th class="text-center">Jam Keluar</th>
-                <th class="text-center">Status</th>
-            </tr>
-        </thead>
-        <tbody>
-            <?php if (count($data_detail) > 0): ?>
-                <?php $no = 1; foreach ($data_detail as $log): ?>
-                <tr>
-                    <td class="text-center"><?= $no++; ?></td>
-                    <td><?= date('d/m/Y', strtotime($log['tanggal'])); ?></td>
-                    <td><?= htmlspecialchars($log['nama_lengkap']); ?></td>
-                    <td><?= htmlspecialchars($log['divisi'] ?? '-'); ?></td>
-                    <td class="text-center"><?= $log['jam_masuk']; ?></td>
-                    <td class="text-center"><?= $log['jam_keluar'] ?? '-'; ?></td>
-                    <td class="text-center text-capitalize"><?= htmlspecialchars($log['status']); ?></td>
-                </tr>
-                <?php endforeach; ?>
-            <?php else: ?>
-                <tr><td colspan="7" class="text-center">Tidak ada riwayat presensi pada periode ini.</td></tr>
             <?php endif; ?>
         </tbody>
     </table>
