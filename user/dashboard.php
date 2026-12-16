@@ -1,10 +1,10 @@
 <?php
 session_start();
 date_default_timezone_set('Asia/Jakarta');
-include '../config/koneksi.php'; // Ubah jadi '../koneksi.php' jika file ada di luar folder config
+include '../config/koneksi.php';
 
 if (!isset($_SESSION['id_user']) || $_SESSION['role'] !== 'user') {
-    header("Location: ../login.php");
+    header("Location: ../index.php");
     exit;
 }
 
@@ -25,12 +25,19 @@ function hitung_jarak($lat1, $lng1, $lat2, $lng2)
     return $r * 2 * atan2(sqrt($a), sqrt(1 - $a));
 }
 
-// Data user (nama & divisi)
-$st = $koneksi->prepare("SELECT nama_lengkap, divisi FROM user WHERE id_user = ?");
+// Data user (nama, divisi & status akun)
+$st = $koneksi->prepare("SELECT * FROM user WHERE id_user = ?");
 $st->bind_param("i", $id_user);
 $st->execute();
 $me = $st->get_result()->fetch_assoc();
-$nama_user = $me['nama_lengkap'] ?? 'Pegawai';
+
+$status_user = $me['status_akun'] ?? $me['status'] ?? 'aktif';
+if (!$me || $status_user !== 'aktif') {
+    session_destroy();
+    header("Location: ../index.php");
+    exit;
+}
+$nama_user   = $me['nama_lengkap'] ?? 'Pegawai';
 $divisi_user = $me['divisi'] ?? '-';
 
 // Pengaturan kantor
@@ -42,7 +49,24 @@ $lat_kantor = ($set && is_numeric($set['latitude_kantor'])) ? (float) $set['lati
 $lng_kantor = ($set && is_numeric($set['longitude_kantor'])) ? (float) $set['longitude_kantor'] : null;
 $radius     = (int) ($set['radius_meter'] ?? 100);
 
-// Presensi hari ini
+// Hari kerja (1=Senin ... 7=Minggu) & tanggal libur khusus, diatur admin
+$hari_kerja = array_map('intval', explode(',', $set['hari_kerja'] ?? '1,2,3,4,5'));
+
+function cek_libur($koneksi, $tanggal, $hari_kerja)
+{
+    $n = (int) date('N', strtotime($tanggal));
+    $s = $koneksi->prepare("SELECT keterangan FROM hari_libur WHERE tanggal = ? LIMIT 1");
+    if ($s) {
+        $s->bind_param("s", $tanggal);
+        $s->execute();
+        $r = $s->get_result()->fetch_assoc();
+        if ($r) return $r['keterangan'] ?: 'Hari libur';
+    }
+    if (!in_array($n, $hari_kerja, true)) return 'Libur akhir pekan';
+    return null;
+}
+$ket_libur = cek_libur($koneksi, $hari_ini, $hari_kerja);
+
 function ambil_presensi_hari_ini($koneksi, $id_user, $hari_ini)
 {
     $s = $koneksi->prepare("SELECT * FROM presensi WHERE id_user = ? AND tanggal = ? LIMIT 1");
@@ -60,6 +84,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['aksi'])) {
 
     if ($lat_kantor === null || $lng_kantor === null) {
         $flash['pesan'] = 'Lokasi kantor belum diatur oleh admin. Hubungi administrator.';
+    } elseif ($aksi === 'masuk' && $ket_libur !== null) {
+        $flash = ['tipe' => 'warning', 'pesan' => 'Hari ini libur (' . $ket_libur . '), presensi masuk tidak diperlukan.'];
     } elseif (!is_numeric($lat) || !is_numeric($lng)) {
         $flash['pesan'] = 'Lokasi kamu tidak terbaca. Aktifkan GPS/izin lokasi lalu coba lagi.';
     } else {
@@ -108,7 +134,12 @@ unset($_SESSION['flash']);
 
 $presensi_hari_ini = ambil_presensi_hari_ini($koneksi, $id_user, $hari_ini);
 
-if (!$presensi_hari_ini) {
+if (!$presensi_hari_ini && $ket_libur !== null) {
+    $mode = 'libur';
+    $teks_status = 'Hari Libur';
+    $warna_status = 'text-secondary';
+    $petunjuk = $ket_libur . ' - tidak perlu absen hari ini. Selamat beristirahat!';
+} elseif (!$presensi_hari_ini) {
     $mode = 'masuk';
     $teks_status = 'Belum Absen';
     $warna_status = 'text-danger';
@@ -131,17 +162,17 @@ $sp->bind_param("i", $id_user);
 $sp->execute();
 $total_izin_pending = (int) $sp->get_result()->fetch_assoc()['total'];
 
-// Filter periode riwayat
+// Filter periode rekap
 $periode = (isset($_GET['periode']) && preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $_GET['periode'])) ? $_GET['periode'] : date('Y-m');
 [$tahun, $bulan] = array_map('intval', explode('-', $periode));
 
-$sr = $koneksi->prepare("SELECT * FROM presensi WHERE id_user = ? AND MONTH(tanggal) = ? AND YEAR(tanggal) = ? ORDER BY tanggal DESC");
+$sr = $koneksi->prepare("SELECT status FROM presensi WHERE id_user = ? AND MONTH(tanggal) = ? AND YEAR(tanggal) = ?");
 $sr->bind_param("iii", $id_user, $bulan, $tahun);
 $sr->execute();
-$riwayat = $sr->get_result()->fetch_all(MYSQLI_ASSOC);
+$data_rekap = $sr->get_result()->fetch_all(MYSQLI_ASSOC);
 
 $total_hadir = $total_telat = $total_alpha = 0;
-foreach ($riwayat as $r) {
+foreach ($data_rekap as $r) {
     if ($r['status'] === 'hadir') $total_hadir++;
     elseif ($r['status'] === 'telat') $total_telat++;
     else $total_alpha++;
@@ -151,6 +182,14 @@ $si = $koneksi->prepare("SELECT COUNT(*) AS total FROM perizinan WHERE id_user =
 $si->bind_param("iii", $id_user, $bulan, $tahun);
 $si->execute();
 $total_izin = (int) $si->get_result()->fetch_assoc()['total'];
+
+$total_semua = $total_hadir + $total_telat + $total_izin + $total_alpha;
+$segmen = [
+    ['Tepat Waktu', $total_hadir, '#198754'],
+    ['Terlambat',   $total_telat, '#ffc107'],
+    ['Izin / Sakit', $total_izin, '#0d6efd'],
+    ['Alpha',       $total_alpha, '#dc3545'],
+];
 
 $tanggal_label = $nama_hari[(int) date('w')] . ', ' . date('d') . ' ' . $nama_bulan[(int) date('n')] . ' ' . date('Y');
 ?>
@@ -213,6 +252,15 @@ $tanggal_label = $nama_hari[(int) date('w')] . ', ' . date('d') . ' ' . $nama_bu
                                 <?php endif; ?>
                             </a>
                         </li>
+                        <li class="nav-item">
+                            <a href="riwayat.php" class="nav-link text-dark d-flex align-items-center gap-2">
+                                <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <circle cx="12" cy="12" r="10" />
+                                    <polyline points="12 6 12 12 16 14" />
+                                </svg>
+                                Riwayat
+                            </a>
+                        </li>
                         <li class="nav-item mt-3 pt-3 border-top">
                             <a href="../logout.php" class="nav-link text-danger d-flex align-items-center gap-2"
                                 onclick="return confirm('Yakin ingin keluar dari akun?');">
@@ -270,7 +318,7 @@ $tanggal_label = $nama_hari[(int) date('w')] . ', ' . date('d') . ' ' . $nama_bu
                                 </div>
                             </div>
 
-                            <?php if ($mode !== 'selesai'): ?>
+                            <?php if ($mode === 'masuk' || $mode === 'keluar'): ?>
                                 <hr>
                                 <form method="POST" id="formAbsen" class="row g-2 align-items-center">
                                     <input type="hidden" name="aksi" value="<?= $mode; ?>">
@@ -293,12 +341,12 @@ $tanggal_label = $nama_hari[(int) date('w')] . ', ' . date('d') . ' ' . $nama_bu
                         </div>
                     </div>
 
-                    <!-- Filter Periode -->
+                    <!-- Filter Periode Rekap -->
                     <div class="card rounded-2 mb-3">
                         <div class="card-body p-3">
                             <form method="GET" class="row g-2 align-items-end">
                                 <div class="col-8 col-sm-6 col-md-4">
-                                    <label class="form-label small fw-semibold mb-1">Riwayat Bulan</label>
+                                    <label class="form-label small fw-semibold mb-1">Rekap Bulan</label>
                                     <input type="month" name="periode" class="form-control form-control-sm" value="<?= htmlspecialchars($periode); ?>" required>
                                 </div>
                                 <div class="col-4 col-sm-auto d-flex gap-2">
@@ -309,87 +357,54 @@ $tanggal_label = $nama_hari[(int) date('w')] . ', ' . date('d') . ' ' . $nama_bu
                         </div>
                     </div>
 
-                    <!-- Rekap -->
-                    <div class="mb-2 small text-uppercase text-muted fw-semibold">Rekap <?= $nama_bulan[$bulan] . ' ' . $tahun; ?></div>
-                    <div class="row g-3 mb-4">
-                        <div class="col-6 col-xl-3">
-                            <div class="card border-0 border-start border-4 border-success rounded-2 h-100">
-                                <div class="card-body p-3">
-                                    <div class="small text-uppercase text-muted fw-semibold mb-1">Tepat Waktu</div>
-                                    <div class="fs-3 fw-bold text-success"><?= $total_hadir; ?></div>
-                                </div>
-                            </div>
+                    <!-- Rekap (diagram lingkaran) -->
+                    <div class="card rounded-2">
+                        <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                            <span class="fw-bold">Rekap <?= $nama_bulan[$bulan] . ' ' . $tahun; ?></span>
                         </div>
-                        <div class="col-6 col-xl-3">
-                            <div class="card border-0 border-start border-4 border-warning rounded-2 h-100">
-                                <div class="card-body p-3">
-                                    <div class="small text-uppercase text-muted fw-semibold mb-1">Terlambat</div>
-                                    <div class="fs-3 fw-bold text-warning"><?= $total_telat; ?></div>
+                        <div class="card-body p-3 p-md-4">
+                            <div class="row g-4 align-items-center">
+                                <div class="col-12 col-sm-5 col-lg-4 text-center">
+                                    <?php
+                                    $r = 54;
+                                    $keliling = 2 * M_PI * $r;
+                                    $offset = 0;
+                                    ?>
+                                    <svg viewBox="0 0 140 140" width="100%" style="max-width: 190px;" role="img" aria-label="Diagram rekap presensi bulan ini">
+                                        <circle cx="70" cy="70" r="<?= $r; ?>" fill="none" stroke="#e9ecef" stroke-width="18" />
+                                        <?php if ($total_semua > 0): foreach ($segmen as $sg):
+                                            if ($sg[1] <= 0) continue;
+                                            $panjang = $keliling * $sg[1] / $total_semua; ?>
+                                            <circle cx="70" cy="70" r="<?= $r; ?>" fill="none"
+                                                stroke="<?= $sg[2]; ?>" stroke-width="18"
+                                                stroke-dasharray="<?= round($panjang, 2); ?> <?= round($keliling - $panjang, 2); ?>"
+                                                stroke-dashoffset="<?= round(-$offset, 2); ?>"
+                                                transform="rotate(-90 70 70)" />
+                                        <?php $offset += $panjang;
+                                        endforeach; endif; ?>
+                                        <text x="70" y="68" text-anchor="middle" font-size="26" font-weight="700" fill="#212529"><?= $total_semua; ?></text>
+                                        <text x="70" y="86" text-anchor="middle" font-size="10" fill="#6c757d">total catatan</text>
+                                    </svg>
                                 </div>
-                            </div>
-                        </div>
-                        <div class="col-6 col-xl-3">
-                            <div class="card border-0 border-start border-4 border-primary rounded-2 h-100">
-                                <div class="card-body p-3">
-                                    <div class="small text-uppercase text-muted fw-semibold mb-1">Izin / Sakit</div>
-                                    <div class="fs-3 fw-bold text-primary"><?= $total_izin; ?></div>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="col-6 col-xl-3">
-                            <div class="card border-0 border-start border-4 border-danger rounded-2 h-100">
-                                <div class="card-body p-3">
-                                    <div class="small text-uppercase text-muted fw-semibold mb-1">Alpha</div>
-                                    <div class="fs-3 fw-bold text-danger"><?= $total_alpha; ?></div>
+                                <div class="col-12 col-sm-7 col-lg-8">
+                                    <?php foreach ($segmen as $sg):
+                                        $persen = $total_semua > 0 ? round($sg[1] / $total_semua * 100) : 0; ?>
+                                        <div class="d-flex align-items-center justify-content-between py-2 border-bottom">
+                                            <span class="d-flex align-items-center gap-2">
+                                                <span class="d-inline-block rounded-circle" style="width:12px;height:12px;background:<?= $sg[2]; ?>"></span>
+                                                <?= $sg[0]; ?>
+                                            </span>
+                                            <span><strong><?= $sg[1]; ?></strong> <small class="text-muted">(<?= $persen; ?>%)</small></span>
+                                        </div>
+                                    <?php endforeach; ?>
+                                    <?php if ($total_semua === 0): ?>
+                                        <div class="small text-muted mt-3">Belum ada data presensi pada bulan ini.</div>
+                                    <?php endif; ?>
                                 </div>
                             </div>
                         </div>
                     </div>
 
-                    <!-- Tabel Riwayat -->
-                    <div class="card rounded-2">
-                        <div class="card-header bg-white py-3">
-                            <span class="fw-bold">Riwayat Presensi Saya</span>
-                        </div>
-                        <div class="table-responsive">
-                            <table class="table table-hover align-middle text-nowrap mb-0">
-                                <thead class="table-light">
-                                    <tr>
-                                        <th class="ps-3">Tanggal</th>
-                                        <th>Jam Masuk</th>
-                                        <th>Jam Keluar</th>
-                                        <th>Status</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <?php if (count($riwayat) > 0): ?>
-                                        <?php foreach ($riwayat as $row): ?>
-                                            <tr>
-                                                <td class="ps-3"><?= date('d/m/Y', strtotime($row['tanggal'])); ?></td>
-                                                <td><?= $row['jam_masuk'] ?? '<span class="text-muted">-</span>'; ?></td>
-                                                <td><?= $row['jam_keluar'] ?? '<span class="text-muted">-</span>'; ?></td>
-                                                <td>
-                                                    <?php if ($row['status'] === 'hadir'): ?>
-                                                        <span class="badge bg-success-subtle text-success border border-success-subtle">Hadir</span>
-                                                    <?php elseif ($row['status'] === 'telat'): ?>
-                                                        <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">Telat</span>
-                                                    <?php else: ?>
-                                                        <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Alpha</span>
-                                                    <?php endif; ?>
-                                                </td>
-                                            </tr>
-                                        <?php endforeach; ?>
-                                    <?php else: ?>
-                                        <tr>
-                                            <td colspan="4" class="text-center text-muted py-4">
-                                                Belum ada riwayat presensi pada bulan ini.
-                                            </td>
-                                        </tr>
-                                    <?php endif; ?>
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
                 </main>
             </div>
         </div>
@@ -397,7 +412,7 @@ $tanggal_label = $nama_hari[(int) date('w')] . ', ' . date('d') . ' ' . $nama_bu
 
     <script src="../asset/js/bootstrap.bundle.min.js"></script>
 
-    <?php if ($mode !== 'selesai'): ?>
+    <?php if ($mode === 'masuk' || $mode === 'keluar'): ?>
         <script>
             const KANTOR = {
                 lat: <?= $lat_kantor !== null ? $lat_kantor : 'null'; ?>,
@@ -463,7 +478,6 @@ $tanggal_label = $nama_hari[(int) date('w')] . ', ' . date('d') . ' ' . $nama_bu
 
             btnLokasi.addEventListener('click', cekLokasi);
 
-            // Saat tombol absen ditekan, ambil lokasi terbaru lalu kirim (server tetap memvalidasi radius)
             btnAbsen.addEventListener('click', () => {
                 btnAbsen.disabled = true;
                 btnAbsen.textContent = 'Memproses...';

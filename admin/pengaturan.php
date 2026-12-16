@@ -27,6 +27,13 @@ if (isset($_POST['simpan_pengaturan'])) {
     $longitude_kantor = mysqli_real_escape_string($koneksi, trim($_POST['longitude_kantor']));
     $radius_meter     = (int) $_POST['radius_meter'];
 
+    // Hari kerja (1=Senin ... 7=Minggu)
+    $hk = array_unique(array_filter(array_map('intval', $_POST['hari_kerja'] ?? []), function ($d) {
+        return $d >= 1 && $d <= 7;
+    }));
+    sort($hk);
+    $hari_kerja_str = implode(',', $hk);
+
     // Pastikan format TIME MySQL (HH:MM:SS)
     if (strlen($jam_masuk_raw) === 5) {
         $jam_masuk_raw .= ":00";
@@ -44,6 +51,9 @@ if (isset($_POST['simpan_pengaturan'])) {
     if ($radius_meter <= 0) {
         $pesan = "Radius meter harus lebih dari 0.";
         $tipe_pesan = "warning";
+    } elseif ($hari_kerja_str === '') {
+        $pesan = "Pilih minimal satu hari kerja.";
+        $tipe_pesan = "warning";
     } elseif (!$lat_valid || !$lng_valid) {
         $pesan = "Latitude harus berupa angka antara -90 s/d 90, dan Longitude antara -180 s/d 180.";
         $tipe_pesan = "warning";
@@ -55,11 +65,12 @@ if (isset($_POST['simpan_pengaturan'])) {
                         jam_keluar_baku = '$jam_keluar_baku',
                         latitude_kantor = '$latitude_kantor',
                         longitude_kantor = '$longitude_kantor',
-                        radius_meter = $radius_meter
+                        radius_meter = $radius_meter,
+                        hari_kerja = '$hari_kerja_str'
                     WHERE id_pengaturan = $id_pengaturan";
         } else {
-            $sql = "INSERT INTO pengaturan (jam_masuk_baku, jam_keluar_baku, latitude_kantor, longitude_kantor, radius_meter)
-                    VALUES ('$jam_masuk_baku', '$jam_keluar_baku', '$latitude_kantor', '$longitude_kantor', $radius_meter)";
+            $sql = "INSERT INTO pengaturan (jam_masuk_baku, jam_keluar_baku, latitude_kantor, longitude_kantor, radius_meter, hari_kerja)
+                    VALUES ('$jam_masuk_baku', '$jam_keluar_baku', '$latitude_kantor', '$longitude_kantor', $radius_meter, '$hari_kerja_str')";
         }
 
         if (mysqli_query($koneksi, $sql)) {
@@ -73,6 +84,47 @@ if (isset($_POST['simpan_pengaturan'])) {
         }
     }
 }
+
+// Tambah / hapus tanggal libur khusus (tanggal merah, cuti bersama, dll)
+if (isset($_POST['tambah_libur'])) {
+    $tgl = $_POST['tanggal_libur'] ?? '';
+    $ket = trim($_POST['keterangan_libur'] ?? '');
+    $d = DateTime::createFromFormat('Y-m-d', $tgl);
+    if (!$d || $d->format('Y-m-d') !== $tgl) {
+        $pesan = "Tanggal libur tidak valid.";
+        $tipe_pesan = "warning";
+    } elseif ($ket === '') {
+        $pesan = "Isi keterangan libur (misal: Hari Natal).";
+        $tipe_pesan = "warning";
+    } else {
+        $st = mysqli_prepare($koneksi, "INSERT INTO hari_libur (tanggal, keterangan) VALUES (?, ?)
+                                        ON DUPLICATE KEY UPDATE keterangan = VALUES(keterangan)");
+        mysqli_stmt_bind_param($st, "ss", $tgl, $ket);
+        if (mysqli_stmt_execute($st)) {
+            $pesan = "Tanggal libur disimpan.";
+            $tipe_pesan = "success";
+        } else {
+            $pesan = "Gagal menyimpan tanggal libur.";
+            $tipe_pesan = "danger";
+        }
+    }
+}
+if (isset($_POST['hapus_libur'])) {
+    $id_libur = (int) $_POST['id_libur'];
+    $st = mysqli_prepare($koneksi, "DELETE FROM hari_libur WHERE id_libur = ?");
+    mysqli_stmt_bind_param($st, "i", $id_libur);
+    if (mysqli_stmt_execute($st)) {
+        $pesan = "Tanggal libur dihapus.";
+        $tipe_pesan = "success";
+    } else {
+        $pesan = "Gagal menghapus tanggal libur.";
+        $tipe_pesan = "danger";
+    }
+}
+
+$daftar_libur = mysqli_query($koneksi, "SELECT * FROM hari_libur WHERE tanggal >= DATE_SUB(CURDATE(), INTERVAL 30 DAY) ORDER BY tanggal ASC");
+$nama_hari_n = [1 => 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
+$hari_kerja_val = array_map('intval', explode(',', $data_pengaturan['hari_kerja'] ?? '1,2,3,4,5'));
 
 $jam_masuk_val  = $data_pengaturan['jam_masuk_baku'] ?? '08:00:00';
 $jam_keluar_val = $data_pengaturan['jam_keluar_baku'] ?? '16:00:00';
@@ -166,7 +218,7 @@ $radius_val     = $data_pengaturan['radius_meter'] ?? 100;
                             <a href="pengaturan.php" class="nav-link active d-flex align-items-center gap-2">
                                 <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                                     <circle cx="12" cy="12" r="3" />
-                                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
                                 </svg>
                                 Pengaturan
                             </a>
@@ -190,16 +242,14 @@ $radius_val     = $data_pengaturan['radius_meter'] ?? 100;
             <!-- Area Konten -->
             <div class="col-md-9 col-lg-10 p-0">
                 <!-- Topbar -->
-                <header class="bg-white border-bottom px-3 px-md-4 py-3 d-flex justify-content-between align-items-center">
+                <header class="bg-white border-bottom px-3 px-md-4 py-3 d-flex flex-wrap gap-2 justify-content-between align-items-center">
                     <div>
                         <h6 class="fw-bold mb-0">Pengaturan Presensi</h6>
-                        <small class="text-muted">Atur jam kerja baku & lokasi radius kantor</small>
+                        <small class="text-muted">Atur jam kerja baku, lokasi radius kantor & hari libur</small>
                     </div>
-                    <div>
-                        <span class="badge bg-light text-dark border px-3 py-2 fw-normal">
-                            Admin: <strong><?= htmlspecialchars($nama_admin); ?></strong>
-                        </span>
-                    </div>
+                    <span class="badge bg-light text-dark border px-3 py-2 fw-normal">
+                        Admin: <strong><?= htmlspecialchars($nama_admin); ?></strong>
+                    </span>
                 </header>
 
                 <!-- Isi Halaman -->
@@ -225,13 +275,11 @@ $radius_val     = $data_pengaturan['radius_meter'] ?? 100;
                                                 <label class="form-label small fw-medium">Jam Masuk Baku</label>
                                                 <input type="time" name="jam_masuk_baku" class="form-control"
                                                     value="<?= htmlspecialchars(substr($jam_masuk_val, 0, 5)); ?>" required>
-                                                <div class="form-text">Klik angka jam/menit untuk mengubah.</div>
                                             </div>
                                             <div class="col-12 col-sm-6">
                                                 <label class="form-label small fw-medium">Jam Keluar Baku</label>
                                                 <input type="time" name="jam_keluar_baku" class="form-control"
                                                     value="<?= htmlspecialchars(substr($jam_keluar_val, 0, 5)); ?>" required>
-                                                <div class="form-text">Klik angka jam/menit untuk mengubah.</div>
                                             </div>
                                         </div>
 
@@ -258,14 +306,25 @@ $radius_val     = $data_pengaturan['radius_meter'] ?? 100;
                                             </div>
                                         </div>
 
-                                        <div class="mb-4">
+                                        <div class="mb-3">
                                             <label class="form-label small fw-medium">Radius Toleransi (Meter)</label>
                                             <input type="number" name="radius_meter" class="form-control" min="1"
                                                 value="<?= (int) $radius_val; ?>" required>
-                                            <div class="form-text">Batas jarak maksimal dari titik koordinat kantor untuk presensi.</div>
                                         </div>
 
-                                        <button type="submit" name="simpan_pengaturan" class="btn btn-primary">
+                                        <div class="mb-4">
+                                            <label class="form-label small fw-medium d-block">Hari Kerja</label>
+                                            <div class="d-flex flex-wrap gap-2">
+                                                <?php foreach ($nama_hari_n as $n => $nm) : ?>
+                                                    <input type="checkbox" class="btn-check" name="hari_kerja[]" id="hk<?= $n; ?>"
+                                                        value="<?= $n; ?>" <?= in_array($n, $hari_kerja_val, true) ? 'checked' : ''; ?>>
+                                                    <label class="btn btn-outline-primary btn-sm" for="hk<?= $n; ?>"><?= $nm; ?></label>
+                                                <?php endforeach; ?>
+                                            </div>
+                                            <div class="form-text">Hari yang tidak dipilih dianggap libur mingguan.</div>
+                                        </div>
+
+                                        <button type="submit" name="simpan_pengaturan" class="btn btn-primary w-100 w-sm-auto">
                                             Simpan Pengaturan
                                         </button>
                                     </form>
@@ -273,35 +332,108 @@ $radius_val     = $data_pengaturan['radius_meter'] ?? 100;
                             </div>
                         </div>
 
-                        <!-- Ringkasan Aktif -->
-                        <div class="col-12 col-lg-5">
+                        <!-- Kolom Kanan: Ringkasan Aktif + Tanggal Libur Khusus -->
+                        <div class="col-12 col-lg-5 d-flex flex-column gap-3 gap-md-4">
+                            <!-- Ringkasan Aktif -->
                             <div class="card rounded-2">
                                 <div class="card-header bg-white py-3">
-                                    <span class="fw-bold">Pengaturan Aktif Saat Ini</span>
+                                    <span class="fw-bold">Pengaturan Aktif</span>
                                 </div>
-                                <div class="card-body p-3 p-md-4">
+                                <div class="card-body p-3">
                                     <ul class="list-group list-group-flush small">
-                                        <li class="list-group-item px-0 d-flex justify-content-between">
+                                        <li class="list-group-item px-0 py-2 d-flex justify-content-between">
                                             <span class="text-muted">Jam Masuk Baku</span>
-                                            <strong class="text-success"><?= htmlspecialchars($jam_masuk_val); ?></strong>
+                                            <strong class="text-success"><?= htmlspecialchars(substr($jam_masuk_val, 0, 5)); ?></strong>
                                         </li>
-                                        <li class="list-group-item px-0 d-flex justify-content-between">
+                                        <li class="list-group-item px-0 py-2 d-flex justify-content-between">
                                             <span class="text-muted">Jam Keluar Baku</span>
-                                            <strong><?= htmlspecialchars($jam_keluar_val); ?></strong>
+                                            <strong><?= htmlspecialchars(substr($jam_keluar_val, 0, 5)); ?></strong>
                                         </li>
-                                        <li class="list-group-item px-0 d-flex justify-content-between">
-                                            <span class="text-muted">Latitude</span>
-                                            <span><?= $latitude_val !== '' ? htmlspecialchars($latitude_val) : '<span class="text-muted">Belum diatur</span>'; ?></span>
+                                        <li class="list-group-item px-0 py-2 d-flex justify-content-between gap-2">
+                                            <span class="text-muted">Koordinat</span>
+                                            <span class="text-end">
+                                                <?= ($latitude_val !== '' && $longitude_val !== '')
+                                                    ? htmlspecialchars($latitude_val . ', ' . $longitude_val)
+                                                    : '<span class="text-muted">Belum diatur</span>'; ?>
+                                            </span>
                                         </li>
-                                        <li class="list-group-item px-0 d-flex justify-content-between">
-                                            <span class="text-muted">Longitude</span>
-                                            <span><?= $longitude_val !== '' ? htmlspecialchars($longitude_val) : '<span class="text-muted">Belum diatur</span>'; ?></span>
-                                        </li>
-                                        <li class="list-group-item px-0 d-flex justify-content-between">
-                                            <span class="text-muted">Radius Meter</span>
+                                        <li class="list-group-item px-0 py-2 d-flex justify-content-between">
+                                            <span class="text-muted">Radius</span>
                                             <strong><?= (int) $radius_val; ?> m</strong>
                                         </li>
+                                        <li class="list-group-item px-0 py-2 d-flex justify-content-between gap-2">
+                                            <span class="text-muted">Hari Kerja</span>
+                                            <strong class="text-end"><?= htmlspecialchars(implode(', ', array_map(function ($n) use ($nama_hari_n) { return $nama_hari_n[$n] ?? ''; }, $hari_kerja_val))); ?></strong>
+                                        </li>
                                     </ul>
+                                </div>
+                            </div>
+
+                            <!-- Tanggal Libur Khusus (Tombol +) -->
+                            <div class="card rounded-2">
+                                <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                                    <div>
+                                        <span class="fw-bold">Tanggal Libur Khusus</span>
+                                        <div class="small text-muted">Tanggal merah / cuti bersama</div>
+                                    </div>
+                                    <button type="button" class="btn btn-sm btn-primary fw-bold px-2"
+                                        data-bs-toggle="collapse" data-bs-target="#formTambahLibur"
+                                        aria-expanded="false" aria-controls="formTambahLibur"
+                                        title="Tambah tanggal libur">
+                                        tambah
+                                    </button>
+                                </div>
+
+                                <div class="collapse border-bottom bg-light" id="formTambahLibur">
+                                    <form method="POST" class="p-3">
+                                        <div class="row g-2 align-items-end">
+                                            <div class="col-12 col-sm-5">
+                                                <label class="form-label small fw-medium mb-1">Tanggal</label>
+                                                <input type="date" name="tanggal_libur" class="form-control form-control-sm" required>
+                                            </div>
+                                            <div class="col-12 col-sm-7">
+                                                <label class="form-label small fw-medium mb-1">Keterangan</label>
+                                                <div class="input-group input-group-sm">
+                                                    <input type="text" name="keterangan_libur" class="form-control" maxlength="100" required>
+                                                    <button type="submit" name="tambah_libur" class="btn btn-primary">+</button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </form>
+                                </div>
+
+                                <div class="table-responsive" style="max-height: 220px; overflow-y: auto;">
+                                    <table class="table table-sm table-hover align-middle mb-0">
+                                        <thead class="table-light sticky-top">
+                                            <tr>
+                                                <th class="ps-3 py-2">Tanggal</th>
+                                                <th class="py-2">Keterangan</th>
+                                                <th class="pe-3 py-2 text-end" style="width:1%;">Aksi</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <?php if ($daftar_libur && mysqli_num_rows($daftar_libur) > 0) :
+                                                while ($lb = mysqli_fetch_assoc($daftar_libur)) : ?>
+                                                    <tr>
+                                                        <td class="ps-3 text-nowrap small">
+                                                            <?= $nama_hari_n[(int) date('N', strtotime($lb['tanggal']))] . ', ' . date('d/m/Y', strtotime($lb['tanggal'])); ?>
+                                                        </td>
+                                                        <td class="small"><?= htmlspecialchars($lb['keterangan']); ?></td>
+                                                        <td class="pe-3 text-end">
+                                                            <form method="POST" class="m-0 d-inline" onsubmit="return confirm('Hapus tanggal libur ini?')">
+                                                                <input type="hidden" name="id_libur" value="<?= (int) $lb['id_libur']; ?>">
+                                                                <button type="submit" name="hapus_libur" class="btn btn-sm btn-outline-danger py-0 px-2">Hapus</button>
+                                                            </form>
+                                                        </td>
+                                                    </tr>
+                                            <?php endwhile;
+                                            else : ?>
+                                                <tr>
+                                                    <td colspan="3" class="text-center text-muted small py-3">Belum ada tanggal libur khusus.</td>
+                                                </tr>
+                                            <?php endif; ?>
+                                        </tbody>
+                                    </table>
                                 </div>
                             </div>
                         </div>

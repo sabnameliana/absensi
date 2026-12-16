@@ -1,10 +1,10 @@
 <?php
 session_start();
 date_default_timezone_set('Asia/Jakarta');
-include '../config/koneksi.php'; // Ubah jadi '../koneksi.php' jika file ada di luar folder config
+include '../config/koneksi.php';
 
 if (!isset($_SESSION['id_user']) || $_SESSION['role'] !== 'user') {
-    header("Location: ../login.php");
+    header("Location: ../index.php");
     exit;
 }
 
@@ -14,7 +14,7 @@ $st = $koneksi->prepare("SELECT nama_lengkap, divisi FROM user WHERE id_user = ?
 $st->bind_param("i", $id_user);
 $st->execute();
 $me = $st->get_result()->fetch_assoc();
-$nama_user = $me['nama_lengkap'] ?? 'Pegawai';
+$nama_user   = $me['nama_lengkap'] ?? 'Pegawai';
 $divisi_user = $me['divisi'] ?? '-';
 
 // ================= PROSES PENGAJUAN =================
@@ -146,6 +146,15 @@ foreach ($daftar as $d) {
                                 <?php endif; ?>
                             </a>
                         </li>
+                        <li class="nav-item">
+                            <a href="riwayat.php" class="nav-link text-dark d-flex align-items-center gap-2">
+                                <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <circle cx="12" cy="12" r="10" />
+                                    <polyline points="12 6 12 12 16 14" />
+                                </svg>
+                                Riwayat
+                            </a>
+                        </li>
                         <li class="nav-item mt-3 pt-3 border-top">
                             <a href="../logout.php" class="nav-link text-danger d-flex align-items-center gap-2"
                                 onclick="return confirm('Yakin ingin keluar dari akun?');">
@@ -181,111 +190,116 @@ foreach ($daftar as $d) {
                         </div>
                     <?php endif; ?>
 
-                    <div class="row g-3 g-md-4">
-                        <!-- Form -->
-                        <div class="col-12 col-xl-4">
-                            <div class="card rounded-2">
-                                <div class="card-header bg-white py-3">
-                                    <span class="fw-bold">Form Pengajuan</span>
-                                </div>
-                                <div class="card-body p-3 p-md-4">
-                                    <form method="POST" enctype="multipart/form-data">
-                                        <div class="mb-3">
-                                            <label class="form-label small fw-medium">Jenis</label>
-                                            <select name="jenis" class="form-select" required>
-                                                <option value="izin">Izin</option>
-                                                <option value="sakit">Sakit</option>
-                                            </select>
-                                        </div>
-                                        <div class="row g-3 mb-3">
-                                            <div class="col-6">
-                                                <label class="form-label small fw-medium">Tanggal Mulai</label>
-                                                <input type="date" name="tanggal_mulai" id="tglMulai" class="form-control" min="<?= date('Y-m-d'); ?>" value="<?= date('Y-m-d'); ?>" required>
-                                            </div>
-                                            <div class="col-6">
-                                                <label class="form-label small fw-medium">Tanggal Selesai</label>
-                                                <input type="date" name="tanggal_selesai" id="tglSelesai" class="form-control" min="<?= date('Y-m-d'); ?>" value="<?= date('Y-m-d'); ?>" required>
-                                            </div>
-                                        </div>
-                                        <div class="mb-3">
-                                            <label class="form-label small fw-medium">Keterangan</label>
-                                            <textarea name="keterangan" class="form-control" rows="3" placeholder="Tulis alasan singkat..." required></textarea>
-                                        </div>
-                                        <div class="mb-4">
-                                            <label class="form-label small fw-medium">Bukti <span class="text-muted fw-normal">(opsional, mis. surat dokter)</span></label>
-                                            <input type="file" name="bukti_file" class="form-control" accept=".jpg,.jpeg,.png,.pdf">
-                                            <div class="form-text">JPG, PNG, atau PDF. Maksimal 2 MB.</div>
-                                        </div>
-                                        <button type="submit" name="ajukan" class="btn btn-primary w-100">Kirim Pengajuan</button>
-                                    </form>
-                                </div>
-                            </div>
+                    <div class="card rounded-2">
+                        <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                            <span class="fw-bold">Pengajuan Saya</span>
+                            <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#modalAjukan">
+                                + Ajukan Izin
+                            </button>
                         </div>
-
-                        <!-- Daftar -->
-                        <div class="col-12 col-xl-8">
-                            <div class="card rounded-2">
-                                <div class="card-header bg-white py-3">
-                                    <span class="fw-bold">Pengajuan Saya</span>
-                                </div>
-                                <div class="table-responsive">
-                                    <table class="table table-hover align-middle text-nowrap mb-0">
-                                        <thead class="table-light">
+                        <div class="table-responsive" style="max-height: 430px; overflow-y: auto;">
+                            <table class="table table-hover align-middle text-nowrap mb-0">
+                                <thead class="table-light sticky-top">
+                                    <tr>
+                                        <th class="ps-3">No</th>
+                                        <th>Tanggal</th>
+                                        <th>Jenis</th>
+                                        <th>Keterangan</th>
+                                        <th>Bukti</th>
+                                        <th>Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <?php if (count($daftar) > 0): ?>
+                                        <?php $no = 1;
+                                        foreach ($daftar as $row): ?>
                                             <tr>
-                                                <th class="ps-3">Tanggal</th>
-                                                <th>Jenis</th>
-                                                <th>Keterangan</th>
-                                                <th>Bukti</th>
-                                                <th>Status</th>
+                                                <td class="ps-3 text-muted"><?= $no++; ?></td>
+                                                <td>
+                                                    <?= date('d/m/Y', strtotime($row['tanggal_mulai'])); ?>
+                                                    <?php if ($row['tanggal_selesai'] !== $row['tanggal_mulai']): ?>
+                                                        s/d <?= date('d/m/Y', strtotime($row['tanggal_selesai'])); ?>
+                                                    <?php endif; ?>
+                                                </td>
+                                                <td class="text-capitalize"><?= htmlspecialchars($row['jenis']); ?></td>
+                                                <td class="text-wrap" style="max-width: 240px;"><?= htmlspecialchars($row['keterangan']); ?></td>
+                                                <td>
+                                                    <?php if (!empty($row['bukti_file'])): ?>
+                                                        <button type="button" class="btn btn-sm btn-outline-primary"
+                                                            data-bs-toggle="modal" data-bs-target="#modalBukti"
+                                                            data-file="../uploads/bukti_izin/<?= htmlspecialchars($row['bukti_file']); ?>">
+                                                            Lihat
+                                                        </button>
+                                                    <?php else: ?>
+                                                        <span class="text-muted">-</span>
+                                                    <?php endif; ?>
+                                                </td>
+                                                <td>
+                                                    <?php if ($row['status'] === 'pending'): ?>
+                                                        <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">Menunggu</span>
+                                                    <?php elseif ($row['status'] === 'approved'): ?>
+                                                        <span class="badge bg-success-subtle text-success border border-success-subtle">Disetujui</span>
+                                                    <?php else: ?>
+                                                        <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Ditolak</span>
+                                                    <?php endif; ?>
+                                                </td>
                                             </tr>
-                                        </thead>
-                                        <tbody>
-                                            <?php if (count($daftar) > 0): ?>
-                                                <?php foreach ($daftar as $row): ?>
-                                                    <tr>
-                                                        <td class="ps-3">
-                                                            <?= date('d/m/Y', strtotime($row['tanggal_mulai'])); ?>
-                                                            <?php if ($row['tanggal_selesai'] !== $row['tanggal_mulai']): ?>
-                                                                s/d <?= date('d/m/Y', strtotime($row['tanggal_selesai'])); ?>
-                                                            <?php endif; ?>
-                                                        </td>
-                                                        <td class="text-capitalize"><?= htmlspecialchars($row['jenis']); ?></td>
-                                                        <td class="text-wrap" style="max-width: 220px;"><?= htmlspecialchars($row['keterangan']); ?></td>
-                                                        <td>
-                                                            <?php if (!empty($row['bukti_file'])): ?>
-                                                                <button type="button" class="btn btn-sm btn-outline-primary"
-                                                                    data-bs-toggle="modal" data-bs-target="#modalBukti"
-                                                                    data-file="../uploads/bukti_izin/<?= htmlspecialchars($row['bukti_file']); ?>">
-                                                                    Lihat
-                                                                </button>
-                                                            <?php else: ?>
-                                                                <span class="text-muted">-</span>
-                                                            <?php endif; ?>
-                                                        </td>
-                                                        <td>
-                                                            <?php if ($row['status'] === 'pending'): ?>
-                                                                <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">Menunggu</span>
-                                                            <?php elseif ($row['status'] === 'approved'): ?>
-                                                                <span class="badge bg-success-subtle text-success border border-success-subtle">Disetujui</span>
-                                                            <?php else: ?>
-                                                                <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Ditolak</span>
-                                                            <?php endif; ?>
-                                                        </td>
-                                                    </tr>
-                                                <?php endforeach; ?>
-                                            <?php else: ?>
-                                                <tr>
-                                                    <td colspan="5" class="text-center text-muted py-4">Belum ada pengajuan.</td>
-                                                </tr>
-                                            <?php endif; ?>
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </div>
+                                        <?php endforeach; ?>
+                                    <?php else: ?>
+                                        <tr>
+                                            <td colspan="6" class="text-center text-muted py-4">Belum ada pengajuan.</td>
+                                        </tr>
+                                    <?php endif; ?>
+                                </tbody>
+                            </table>
                         </div>
                     </div>
                 </main>
             </div>
+        </div>
+    </div>
+
+    <!-- Modal Ajukan Izin -->
+    <div class="modal fade" id="modalAjukan" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog">
+            <form method="POST" enctype="multipart/form-data" class="modal-content">
+                <div class="modal-header">
+                    <h6 class="modal-title fw-bold">Form Pengajuan Izin</h6>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label small fw-medium">Jenis</label>
+                        <select name="jenis" class="form-select" required>
+                            <option value="izin">Izin</option>
+                            <option value="sakit">Sakit</option>
+                        </select>
+                    </div>
+                    <div class="row g-3 mb-3">
+                        <div class="col-6">
+                            <label class="form-label small fw-medium">Tanggal Mulai</label>
+                            <input type="date" name="tanggal_mulai" id="tglMulai" class="form-control" min="<?= date('Y-m-d'); ?>" value="<?= date('Y-m-d'); ?>" required>
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-medium">Tanggal Selesai</label>
+                            <input type="date" name="tanggal_selesai" id="tglSelesai" class="form-control" min="<?= date('Y-m-d'); ?>" value="<?= date('Y-m-d'); ?>" required>
+                        </div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-medium">Keterangan</label>
+                        <textarea name="keterangan" class="form-control" rows="3" placeholder="Tulis alasan singkat..." required></textarea>
+                    </div>
+                    <div class="mb-0">
+                        <label class="form-label small fw-medium">Bukti <span class="text-muted fw-normal">(opsional, mis. surat dokter)</span></label>
+                        <input type="file" name="bukti_file" class="form-control" accept=".jpg,.jpeg,.png,.pdf">
+                        <div class="form-text">JPG, PNG, atau PDF. Maksimal 2 MB.</div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Batal</button>
+                    <button type="submit" name="ajukan" class="btn btn-sm btn-primary">Kirim Pengajuan</button>
+                </div>
+            </form>
         </div>
     </div>
 
