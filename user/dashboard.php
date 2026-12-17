@@ -386,7 +386,6 @@ $tanggal_label = $nama_hari[(int) date('w')] . ', ' . date('d') . ' ' . $nama_bu
                     <div class="card rounded-2">
                         <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                             <span class="fw-bold">Rekap <?= $nama_bulan[$bulan] . ' ' . $tahun; ?></span>
-                            <a href="riwayat.php?periode=<?= htmlspecialchars($periode); ?>" class="btn btn-sm btn-outline-primary">Lihat Detail Riwayat</a>
                         </div>
                         <div class="card-body p-3 p-md-4">
                             <div class="row g-4 align-items-center">
