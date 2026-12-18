@@ -1,5 +1,6 @@
 <?php
 session_start();
+date_default_timezone_set('Asia/Jakarta');
 include '../config/koneksi.php';
 
 if (!isset($_SESSION['id_user']) || $_SESSION['role'] !== 'admin') {
@@ -14,31 +15,41 @@ if ($cek_kolom && mysqli_num_rows($cek_kolom) === 0) {
 }
 
 $hari_ini = date('Y-m-d');
+$nama_hari  = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+$nama_bulan = [1 => 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+$tanggal_label = $nama_hari[(int) date('w')] . ', ' . date('d') . ' ' . $nama_bulan[(int) date('n')] . ' ' . date('Y');
 
 // 1. Hitung Total Pegawai Aktif (Hanya role 'user', Admin tidak dihitung)
 $q_pegawai = mysqli_query($koneksi, "SELECT COUNT(*) AS total FROM user WHERE role = 'user' AND status_akun = 'aktif'");
-$total_pegawai = mysqli_fetch_assoc($q_pegawai)['total'];
+$total_pegawai = $q_pegawai ? (int) mysqli_fetch_assoc($q_pegawai)['total'] : 0;
 
-// 2. Hitung Hadir Tepat Waktu Hari Ini
-$q_hadir = mysqli_query($koneksi, "SELECT COUNT(*) AS total FROM presensi WHERE tanggal = '$hari_ini' AND status = 'hadir'");
-$total_hadir = mysqli_fetch_assoc($q_hadir)['total'];
+// 2. Hitung Hadir Tepat Waktu Hari Ini (Khusus role 'user')
+$st_hadir = $koneksi->prepare("SELECT COUNT(*) AS total FROM presensi p JOIN user u ON p.id_user = u.id_user WHERE p.tanggal = ? AND p.status = 'hadir' AND u.role = 'user'");
+$st_hadir->bind_param("s", $hari_ini);
+$st_hadir->execute();
+$total_hadir = (int) $st_hadir->get_result()->fetch_assoc()['total'];
 
-// 3. Hitung Telat Hari Ini
-$q_telat = mysqli_query($koneksi, "SELECT COUNT(*) AS total FROM presensi WHERE tanggal = '$hari_ini' AND status = 'telat'");
-$total_telat = mysqli_fetch_assoc($q_telat)['total'];
+// 3. Hitung Telat Hari Ini (Khusus role 'user')
+$st_telat = $koneksi->prepare("SELECT COUNT(*) AS total FROM presensi p JOIN user u ON p.id_user = u.id_user WHERE p.tanggal = ? AND p.status = 'telat' AND u.role = 'user'");
+$st_telat->bind_param("s", $hari_ini);
+$st_telat->execute();
+$total_telat = (int) $st_telat->get_result()->fetch_assoc()['total'];
 
-// 4. Hitung Pengajuan Izin Pending
-$q_izin = mysqli_query($koneksi, "SELECT COUNT(*) AS total FROM perizinan WHERE status = 'pending'");
-$total_izin_pending = mysqli_fetch_assoc($q_izin)['total'];
+// 4. Hitung Pengajuan Izin Pending (Khusus role 'user')
+$q_izin = mysqli_query($koneksi, "SELECT COUNT(*) AS total FROM perizinan iz JOIN user u ON iz.id_user = u.id_user WHERE iz.status = 'pending' AND u.role = 'user'");
+$total_izin_pending = $q_izin ? (int) mysqli_fetch_assoc($q_izin)['total'] : 0;
 
 // 5. Ambil Daftar Absensi Hari Ini
-$q_absen_hari_ini = mysqli_query($koneksi, "
-    SELECT p.*, u.nama_lengkap, u.divisi 
-    FROM presensi p 
-    JOIN user u ON p.id_user = u.id_user 
-    WHERE p.tanggal = '$hari_ini' AND u.role = 'user'
+$st_absen = $koneksi->prepare("
+    SELECT p.*, u.nama_lengkap, u.divisi
+    FROM presensi p
+    JOIN user u ON p.id_user = u.id_user
+    WHERE p.tanggal = ? AND u.role = 'user'
     ORDER BY p.jam_masuk ASC
 ");
+$st_absen->bind_param("s", $hari_ini);
+$st_absen->execute();
+$res_absen_hari_ini = $st_absen->get_result();
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -150,10 +161,10 @@ $q_absen_hari_ini = mysqli_query($koneksi, "
             <!-- Area Konten -->
             <div class="col-md-9 col-lg-10 p-0">
                 <!-- Topbar -->
-                <header class="bg-white border-bottom px-4 py-3 d-flex justify-content-between align-items-center">
+                <header class="bg-white border-bottom px-3 px-md-4 py-3 d-flex flex-wrap gap-2 justify-content-between align-items-center">
                     <div>
                         <h6 class="fw-bold mb-0">Ringkasan Hari Ini</h6>
-                        <small class="text-muted"><?= date('l, d F Y'); ?></small>
+                        <small class="text-muted"><?= $tanggal_label; ?></small>
                     </div>
                     <div>
                         <span class="badge bg-light text-dark border px-3 py-2 fw-normal">
@@ -204,9 +215,9 @@ $q_absen_hari_ini = mysqli_query($koneksi, "
                         <div class="card-header bg-white py-3">
                             <span class="fw-bold">Log Kehadiran Pegawai</span>
                         </div>
-                        <div class="table-responsive">
+                        <div class="table-responsive" style="max-height: 480px; overflow-y: auto;">
                             <table class="table table-hover align-middle text-nowrap mb-0">
-                                <thead class="table-light">
+                                <thead class="table-light sticky-top">
                                     <tr>
                                         <th class="ps-3">No</th>
                                         <th>Nama Pegawai</th>
@@ -217,15 +228,15 @@ $q_absen_hari_ini = mysqli_query($koneksi, "
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <?php if (mysqli_num_rows($q_absen_hari_ini) > 0): ?>
+                                    <?php if ($res_absen_hari_ini && $res_absen_hari_ini->num_rows > 0): ?>
                                         <?php $no = 1;
-                                        while ($row = mysqli_fetch_assoc($q_absen_hari_ini)): ?>
+                                        while ($row = $res_absen_hari_ini->fetch_assoc()): ?>
                                             <tr>
                                                 <td class="ps-3 text-muted"><?= $no++; ?></td>
                                                 <td class="fw-medium"><?= htmlspecialchars($row['nama_lengkap']); ?></td>
                                                 <td><?= htmlspecialchars($row['divisi'] ?? '-'); ?></td>
-                                                <td><?= $row['jam_masuk']; ?></td>
-                                                <td><?= $row['jam_keluar'] ?? '<span class="text-muted">-</span>'; ?></td>
+                                                <td><?= htmlspecialchars($row['jam_masuk'] ?? '-'); ?></td>
+                                                <td><?= !empty($row['jam_keluar']) ? htmlspecialchars($row['jam_keluar']) : '<span class="text-muted">-</span>'; ?></td>
                                                 <td>
                                                     <?php if ($row['status'] === 'hadir'): ?>
                                                         <span class="badge bg-success-subtle text-success border border-success-subtle">Hadir</span>

@@ -1,8 +1,9 @@
 <?php
 session_start();
+date_default_timezone_set('Asia/Jakarta');
 include "../config/koneksi.php";
 
-if (!isset($_SESSION['id_user']) || $_SESSION['role'] != 'admin') {
+if (!isset($_SESSION['id_user']) || $_SESSION['role'] !== 'admin') {
     header("Location: ../index.php");
     exit;
 }
@@ -21,11 +22,11 @@ $q_pengaturan = mysqli_query($koneksi, "SELECT * FROM pengaturan ORDER BY id_pen
 $data_pengaturan = $q_pengaturan ? mysqli_fetch_assoc($q_pengaturan) : null;
 
 if (isset($_POST['simpan_pengaturan'])) {
-    $jam_masuk_raw    = trim($_POST['jam_masuk_baku']);
-    $jam_keluar_raw   = trim($_POST['jam_keluar_baku']);
-    $latitude_kantor  = mysqli_real_escape_string($koneksi, trim($_POST['latitude_kantor']));
-    $longitude_kantor = mysqli_real_escape_string($koneksi, trim($_POST['longitude_kantor']));
-    $radius_meter     = (int) $_POST['radius_meter'];
+    $jam_masuk_raw  = trim($_POST['jam_masuk_baku'] ?? '');
+    $jam_keluar_raw = trim($_POST['jam_keluar_baku'] ?? '');
+    $latitude_raw   = trim($_POST['latitude_kantor'] ?? '');
+    $longitude_raw  = trim($_POST['longitude_kantor'] ?? '');
+    $radius_meter   = (int) ($_POST['radius_meter'] ?? 0);
 
     // Hari kerja (1=Senin ... 7=Minggu)
     $hk = array_unique(array_filter(array_map('intval', $_POST['hari_kerja'] ?? []), function ($d) {
@@ -42,13 +43,18 @@ if (isset($_POST['simpan_pengaturan'])) {
         $jam_keluar_raw .= ":00";
     }
 
-    $jam_masuk_baku  = mysqli_real_escape_string($koneksi, $jam_masuk_raw);
-    $jam_keluar_baku = mysqli_real_escape_string($koneksi, $jam_keluar_raw);
+    $pola_jam   = '/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/';
+    $jam_valid  = preg_match($pola_jam, $jam_masuk_raw) && preg_match($pola_jam, $jam_keluar_raw);
+    $lat_valid  = is_numeric($latitude_raw) && (float) $latitude_raw >= -90 && (float) $latitude_raw <= 90;
+    $lng_valid  = is_numeric($longitude_raw) && (float) $longitude_raw >= -180 && (float) $longitude_raw <= 180;
 
-    $lat_valid = is_numeric($latitude_kantor) && (float)$latitude_kantor >= -90 && (float)$latitude_kantor <= 90;
-    $lng_valid = is_numeric($longitude_kantor) && (float)$longitude_kantor >= -180 && (float)$longitude_kantor <= 180;
-
-    if ($radius_meter <= 0) {
+    if (!$jam_valid) {
+        $pesan = "Format jam masuk atau jam keluar tidak valid.";
+        $tipe_pesan = "warning";
+    } elseif (strtotime($jam_keluar_raw) <= strtotime($jam_masuk_raw)) {
+        $pesan = "Jam keluar baku harus lebih besar dari jam masuk baku.";
+        $tipe_pesan = "warning";
+    } elseif ($radius_meter <= 0) {
         $pesan = "Radius meter harus lebih dari 0.";
         $tipe_pesan = "warning";
     } elseif ($hari_kerja_str === '') {
@@ -60,24 +66,26 @@ if (isset($_POST['simpan_pengaturan'])) {
     } else {
         if ($data_pengaturan) {
             $id_pengaturan = (int) $data_pengaturan['id_pengaturan'];
-            $sql = "UPDATE pengaturan SET
-                        jam_masuk_baku = '$jam_masuk_baku',
-                        jam_keluar_baku = '$jam_keluar_baku',
-                        latitude_kantor = '$latitude_kantor',
-                        longitude_kantor = '$longitude_kantor',
-                        radius_meter = $radius_meter,
-                        hari_kerja = '$hari_kerja_str'
-                    WHERE id_pengaturan = $id_pengaturan";
+            $st = mysqli_prepare($koneksi, "UPDATE pengaturan SET
+                        jam_masuk_baku = ?,
+                        jam_keluar_baku = ?,
+                        latitude_kantor = ?,
+                        longitude_kantor = ?,
+                        radius_meter = ?,
+                        hari_kerja = ?
+                    WHERE id_pengaturan = ?");
+            mysqli_stmt_bind_param($st, "ssssisi", $jam_masuk_raw, $jam_keluar_raw, $latitude_raw, $longitude_raw, $radius_meter, $hari_kerja_str, $id_pengaturan);
         } else {
-            $sql = "INSERT INTO pengaturan (jam_masuk_baku, jam_keluar_baku, latitude_kantor, longitude_kantor, radius_meter, hari_kerja)
-                    VALUES ('$jam_masuk_baku', '$jam_keluar_baku', '$latitude_kantor', '$longitude_kantor', $radius_meter, '$hari_kerja_str')";
+            $st = mysqli_prepare($koneksi, "INSERT INTO pengaturan (jam_masuk_baku, jam_keluar_baku, latitude_kantor, longitude_kantor, radius_meter, hari_kerja)
+                    VALUES (?, ?, ?, ?, ?, ?)");
+            mysqli_stmt_bind_param($st, "ssssis", $jam_masuk_raw, $jam_keluar_raw, $latitude_raw, $longitude_raw, $radius_meter, $hari_kerja_str);
         }
 
-        if (mysqli_query($koneksi, $sql)) {
+        if ($st && mysqli_stmt_execute($st)) {
             $pesan = "Pengaturan presensi berhasil disimpan.";
             $tipe_pesan = "success";
             $q_pengaturan = mysqli_query($koneksi, "SELECT * FROM pengaturan ORDER BY id_pengaturan ASC LIMIT 1");
-            $data_pengaturan = mysqli_fetch_assoc($q_pengaturan);
+            $data_pengaturan = $q_pengaturan ? mysqli_fetch_assoc($q_pengaturan) : null;
         } else {
             $pesan = "Gagal menyimpan pengaturan ke database.";
             $tipe_pesan = "danger";
@@ -100,7 +108,7 @@ if (isset($_POST['tambah_libur'])) {
         $st = mysqli_prepare($koneksi, "INSERT INTO hari_libur (tanggal, keterangan) VALUES (?, ?)
                                         ON DUPLICATE KEY UPDATE keterangan = VALUES(keterangan)");
         mysqli_stmt_bind_param($st, "ss", $tgl, $ket);
-        if (mysqli_stmt_execute($st)) {
+        if ($st && mysqli_stmt_execute($st)) {
             $pesan = "Tanggal libur disimpan.";
             $tipe_pesan = "success";
         } else {
@@ -110,21 +118,31 @@ if (isset($_POST['tambah_libur'])) {
     }
 }
 if (isset($_POST['hapus_libur'])) {
-    $id_libur = (int) $_POST['id_libur'];
-    $st = mysqli_prepare($koneksi, "DELETE FROM hari_libur WHERE id_libur = ?");
-    mysqli_stmt_bind_param($st, "i", $id_libur);
-    if (mysqli_stmt_execute($st)) {
-        $pesan = "Tanggal libur dihapus.";
-        $tipe_pesan = "success";
-    } else {
-        $pesan = "Gagal menghapus tanggal libur.";
-        $tipe_pesan = "danger";
+    $id_libur = (int) ($_POST['id_libur'] ?? 0);
+    if ($id_libur > 0) {
+        $st = mysqli_prepare($koneksi, "DELETE FROM hari_libur WHERE id_libur = ?");
+        mysqli_stmt_bind_param($st, "i", $id_libur);
+        if ($st && mysqli_stmt_execute($st)) {
+            $pesan = "Tanggal libur dihapus.";
+            $tipe_pesan = "success";
+        } else {
+            $pesan = "Gagal menghapus tanggal libur.";
+            $tipe_pesan = "danger";
+        }
     }
 }
 
 $daftar_libur = mysqli_query($koneksi, "SELECT * FROM hari_libur WHERE tanggal >= DATE_SUB(CURDATE(), INTERVAL 30 DAY) ORDER BY tanggal ASC");
 $nama_hari_n = [1 => 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
-$hari_kerja_val = array_map('intval', explode(',', $data_pengaturan['hari_kerja'] ?? '1,2,3,4,5'));
+$hari_kerja_val = array_values(array_filter(
+    array_map('intval', explode(',', $data_pengaturan['hari_kerja'] ?? '1,2,3,4,5')),
+    function ($n) {
+        return $n >= 1 && $n <= 7;
+    }
+));
+if (empty($hari_kerja_val)) {
+    $hari_kerja_val = [1, 2, 3, 4, 5];
+}
 
 $jam_masuk_val  = $data_pengaturan['jam_masuk_baku'] ?? '08:00:00';
 $jam_keluar_val = $data_pengaturan['jam_keluar_baku'] ?? '16:00:00';
@@ -254,7 +272,7 @@ $radius_val     = $data_pengaturan['radius_meter'] ?? 100;
 
                 <!-- Isi Halaman -->
                 <main class="p-3 p-md-4">
-                    <?php if ($pesan != "") : ?>
+                    <?php if ($pesan !== "") : ?>
                         <div class="alert alert-<?= $tipe_pesan; ?> alert-dismissible fade show" role="alert">
                             <?= htmlspecialchars($pesan); ?>
                             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
@@ -324,9 +342,11 @@ $radius_val     = $data_pengaturan['radius_meter'] ?? 100;
                                             <div class="form-text">Hari yang tidak dipilih dianggap libur mingguan.</div>
                                         </div>
 
-                                        <button type="submit" name="simpan_pengaturan" class="btn btn-primary w-100 w-sm-auto">
-                                            Simpan Pengaturan
-                                        </button>
+                                        <div class="d-grid d-sm-block">
+                                            <button type="submit" name="simpan_pengaturan" class="btn btn-primary">
+                                                Simpan Pengaturan
+                                            </button>
+                                        </div>
                                     </form>
                                 </div>
                             </div>
@@ -369,18 +389,17 @@ $radius_val     = $data_pengaturan['radius_meter'] ?? 100;
                                 </div>
                             </div>
 
-                            <!-- Tanggal Libur Khusus (Tombol +) -->
+                            <!-- Tanggal Libur Khusus -->
                             <div class="card rounded-2">
                                 <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                                     <div>
                                         <span class="fw-bold">Tanggal Libur Khusus</span>
                                         <div class="small text-muted">Tanggal merah / cuti bersama</div>
                                     </div>
-                                    <button type="button" class="btn btn-sm btn-primary fw-bold px-2"
+                                    <button type="button" class="btn btn-sm btn-primary fw-semibold px-3"
                                         data-bs-toggle="collapse" data-bs-target="#formTambahLibur"
-                                        aria-expanded="false" aria-controls="formTambahLibur"
-                                        title="Tambah tanggal libur">
-                                        tambah
+                                        aria-expanded="false" aria-controls="formTambahLibur">
+                                        Tambah
                                     </button>
                                 </div>
 
@@ -394,8 +413,8 @@ $radius_val     = $data_pengaturan['radius_meter'] ?? 100;
                                             <div class="col-12 col-sm-7">
                                                 <label class="form-label small fw-medium mb-1">Keterangan</label>
                                                 <div class="input-group input-group-sm">
-                                                    <input type="text" name="keterangan_libur" class="form-control" maxlength="100" required>
-                                                    <button type="submit" name="tambah_libur" class="btn btn-primary">+</button>
+                                                    <input type="text" name="keterangan_libur" class="form-control" maxlength="100" placeholder="Misal: Hari Natal" required>
+                                                    <button type="submit" name="tambah_libur" class="btn btn-primary">Simpan</button>
                                                 </div>
                                             </div>
                                         </div>

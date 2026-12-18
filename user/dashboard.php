@@ -37,8 +37,9 @@ if (!$me || $status_user !== 'aktif') {
     header("Location: ../index.php");
     exit;
 }
-$nama_user   = $me['nama_lengkap'] ?? 'Pegawai';
-$divisi_user = $me['divisi'] ?? '-';
+$nama_user      = $me['nama_lengkap'] ?? 'Pegawai';
+$divisi_user    = $me['divisi'] ?? '-';
+$tgl_mulai_akun = !empty($me['created_at']) ? date('Y-m-d', strtotime($me['created_at'])) : null;
 
 // Pengaturan kantor
 $q_set = mysqli_query($koneksi, "SELECT * FROM pengaturan ORDER BY id_pengaturan ASC LIMIT 1");
@@ -147,11 +148,6 @@ unset($_SESSION['flash']);
 $presensi_hari_ini = ambil_presensi_hari_ini($koneksi, $id_user, $hari_ini);
 
 // Prioritas mode:
-// 1. Jika sudah absen masuk dan belum absen keluar -> tetap izinkan absen keluar (meski izin disetujui hari ini)
-// 2. Jika sudah absen keluar -> selesai
-// 3. Jika belum absen masuk & hari libur -> libur
-// 4. Jika belum absen masuk & izin disetujui -> izin
-// 5. Selain itu -> absen masuk
 if ($presensi_hari_ini && empty($presensi_hari_ini['jam_keluar'])) {
     $mode = 'keluar';
     $teks_status = $presensi_hari_ini['status'] === 'telat' ? 'Sudah Masuk (Telat)' : 'Sudah Masuk';
@@ -187,33 +183,86 @@ $sp->bind_param("i", $id_user);
 $sp->execute();
 $total_izin_pending = (int) $sp->get_result()->fetch_assoc()['total'];
 
-// Filter periode rekap
+// ================= HITUNG REKAP BULANAN (TERMASUK ALPHA OTOMATIS) =================
 $periode = (isset($_GET['periode']) && preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $_GET['periode'])) ? $_GET['periode'] : date('Y-m');
 [$tahun, $bulan] = array_map('intval', explode('-', $periode));
 
-$sr = $koneksi->prepare("SELECT status FROM presensi WHERE id_user = ? AND MONTH(tanggal) = ? AND YEAR(tanggal) = ?");
-$sr->bind_param("iii", $id_user, $bulan, $tahun);
-$sr->execute();
-$data_rekap = $sr->get_result()->fetch_all(MYSQLI_ASSOC);
+$awal_bulan        = sprintf('%04d-%02d-01', $tahun, $bulan);
+$jumlah_hari_bulan = (int) date('t', strtotime($awal_bulan));
+$akhir_bulan       = sprintf('%04d-%02d-%02d', $tahun, $bulan, $jumlah_hari_bulan);
 
-$total_hadir = $total_telat = $total_alpha = 0;
-foreach ($data_rekap as $r) {
-    if ($r['status'] === 'hadir') $total_hadir++;
-    elseif ($r['status'] === 'telat') $total_telat++;
-    else $total_alpha++;
+// Ambil semua presensi pada bulan terpilih
+$presensi_map = [];
+$sr = $koneksi->prepare("SELECT tanggal, status FROM presensi WHERE id_user = ? AND tanggal BETWEEN ? AND ?");
+$sr->bind_param("iss", $id_user, $awal_bulan, $akhir_bulan);
+$sr->execute();
+foreach ($sr->get_result()->fetch_all(MYSQLI_ASSOC) as $r) {
+    $presensi_map[$r['tanggal']] = $r['status'];
 }
 
-$si = $koneksi->prepare("SELECT COUNT(*) AS total FROM perizinan WHERE id_user = ? AND status = 'approved' AND MONTH(tanggal_mulai) = ? AND YEAR(tanggal_mulai) = ?");
-$si->bind_param("iii", $id_user, $bulan, $tahun);
+// Ambil semua izin approved yang bersinggungan dengan bulan terpilih
+$si = $koneksi->prepare("SELECT tanggal_mulai, tanggal_selesai FROM perizinan
+                         WHERE id_user = ? AND status = 'approved'
+                         AND tanggal_mulai <= ? AND tanggal_selesai >= ?");
+$si->bind_param("iss", $id_user, $akhir_bulan, $awal_bulan);
 $si->execute();
-$total_izin = (int) $si->get_result()->fetch_assoc()['total'];
+$izin_list = $si->get_result()->fetch_all(MYSQLI_ASSOC);
+
+// Ambil daftar hari libur khusus dalam bulan terpilih
+$libur_map = [];
+$sl = $koneksi->prepare("SELECT tanggal FROM hari_libur WHERE tanggal BETWEEN ? AND ?");
+if ($sl) {
+    $sl->bind_param("ss", $awal_bulan, $akhir_bulan);
+    $sl->execute();
+    foreach ($sl->get_result()->fetch_all(MYSQLI_ASSOC) as $lb) {
+        $libur_map[$lb['tanggal']] = true;
+    }
+}
+
+$total_hadir = $total_telat = $total_izin = $total_alpha = 0;
+
+for ($d = 1; $d <= $jumlah_hari_bulan; $d++) {
+    $tgl = sprintf('%04d-%02d-%02d', $tahun, $bulan, $d);
+
+    if (isset($presensi_map[$tgl])) {
+        if ($presensi_map[$tgl] === 'hadir') $total_hadir++;
+        elseif ($presensi_map[$tgl] === 'telat') $total_telat++;
+        else $total_alpha++;
+        continue;
+    }
+
+    // Lewati hari libur khusus & akhir pekan (di luar hari_kerja)
+    $is_libur = isset($libur_map[$tgl]) || !in_array((int) date('N', strtotime($tgl)), $hari_kerja, true);
+    if ($is_libur) {
+        continue;
+    }
+
+    // Cek apakah tanggal masuk rentang izin/sakit yang disetujui
+    $ada_izin = false;
+    foreach ($izin_list as $iz) {
+        if ($tgl >= $iz['tanggal_mulai'] && $tgl <= $iz['tanggal_selesai']) {
+            $ada_izin = true;
+            break;
+        }
+    }
+
+    if ($ada_izin) {
+        $total_izin++;
+    } else {
+        // Dihitung alpha hanya jika hari kerja sudah lewat (atau hari ini sudah lewat jam keluar baku)
+        $sudah_lewat = ($tgl < $hari_ini) || ($tgl === $hari_ini && $jam_now > $jam_keluar_baku);
+        if ($sudah_lewat && ($tgl_mulai_akun === null || $tgl >= $tgl_mulai_akun)) {
+            $total_alpha++;
+        }
+    }
+}
 
 $total_semua = $total_hadir + $total_telat + $total_izin + $total_alpha;
 $segmen = [
-    ['Tepat Waktu', $total_hadir, '#198754'],
-    ['Terlambat',   $total_telat, '#ffc107'],
-    ['Izin / Sakit', $total_izin, '#0d6efd'],
-    ['Alpha',       $total_alpha, '#dc3545'],
+    ['Tepat Waktu',  $total_hadir, '#198754'],
+    ['Terlambat',    $total_telat, '#ffc107'],
+    ['Izin / Sakit', $total_izin,  '#0d6efd'],
+    ['Alpha',        $total_alpha, '#dc3545'],
 ];
 
 $tanggal_label = $nama_hari[(int) date('w')] . ', ' . date('d') . ' ' . $nama_bulan[(int) date('n')] . ' ' . date('Y');
@@ -408,18 +457,17 @@ $tanggal_label = $nama_hari[(int) date('w')] . ', ' . date('d') . ' ' . $nama_bu
                                         <?php $offset += $panjang;
                                         endforeach; endif; ?>
                                         <text x="70" y="68" text-anchor="middle" font-size="26" font-weight="700" fill="#212529"><?= $total_semua; ?></text>
-                                        <text x="70" y="86" text-anchor="middle" font-size="10" fill="#6c757d">total catatan</text>
+                                        <text x="70" y="86" text-anchor="middle" font-size="10" fill="#6c757d">total hari</text>
                                     </svg>
                                 </div>
                                 <div class="col-12 col-sm-7 col-lg-8">
-                                    <?php foreach ($segmen as $sg):
-                                        $persen = $total_semua > 0 ? round($sg[1] / $total_semua * 100) : 0; ?>
+                                    <?php foreach ($segmen as $sg): ?>
                                         <div class="d-flex align-items-center justify-content-between py-2 border-bottom">
                                             <span class="d-flex align-items-center gap-2">
                                                 <span class="d-inline-block rounded-circle" style="width:12px;height:12px;background:<?= $sg[2]; ?>"></span>
                                                 <?= $sg[0]; ?>
                                             </span>
-                                            <span><strong><?= $sg[1]; ?></strong> <small class="text-muted">(<?= $persen; ?>%)</small></span>
+                                            <span><strong><?= $sg[1]; ?></strong> hari</span>
                                         </div>
                                     <?php endforeach; ?>
                                     <?php if ($total_semua === 0): ?>

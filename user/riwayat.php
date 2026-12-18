@@ -27,15 +27,27 @@ if (!$me || $status_user !== 'aktif') {
     header("Location: ../index.php");
     exit;
 }
-$nama_user   = $me['nama_lengkap'] ?? 'Pegawai';
-$divisi_user = $me['divisi'] ?? '-';
+$nama_user      = $me['nama_lengkap'] ?? 'Pegawai';
+$divisi_user    = $me['divisi'] ?? '-';
+$tgl_mulai_akun = !empty($me['created_at']) ? date('Y-m-d', strtotime($me['created_at'])) : null;
 
-// Ambil jam keluar baku dari pengaturan
-$q_set = mysqli_query($koneksi, "SELECT jam_keluar_baku FROM pengaturan ORDER BY id_pengaturan ASC LIMIT 1");
-$set = $q_set ? mysqli_fetch_assoc($q_set) : null;
+// Ambil pengaturan kantor (jam keluar baku & hari kerja)
+$q_set = mysqli_query($koneksi, "SELECT * FROM pengaturan ORDER BY id_pengaturan ASC LIMIT 1");
+$set   = $q_set ? mysqli_fetch_assoc($q_set) : null;
+
 $jam_keluar_baku = $set['jam_keluar_baku'] ?? '16:00:00';
 if (strlen($jam_keluar_baku) === 5) {
     $jam_keluar_baku .= ':00';
+}
+
+$hari_kerja = array_values(array_filter(
+    array_map('intval', explode(',', $set['hari_kerja'] ?? '1,2,3,4,5')),
+    function ($n) {
+        return $n >= 1 && $n <= 7;
+    }
+));
+if (empty($hari_kerja)) {
+    $hari_kerja = [1, 2, 3, 4, 5];
 }
 
 // Badge izin pending
@@ -50,19 +62,102 @@ $periode = (isset($_GET['periode']) && preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $
     : date('Y-m');
 [$tahun, $bulan] = array_map('intval', explode('-', $periode));
 
-// Ambil riwayat presensi user pada bulan terpilih
-$sr = $koneksi->prepare("
-    SELECT * FROM presensi
-    WHERE id_user = ? AND MONTH(tanggal) = ? AND YEAR(tanggal) = ?
-    ORDER BY tanggal DESC
-");
-$sr->bind_param("iii", $id_user, $bulan, $tahun);
-$sr->execute();
-$riwayat = $sr->get_result()->fetch_all(MYSQLI_ASSOC);
+$awal_bulan        = sprintf('%04d-%02d-01', $tahun, $bulan);
+$jumlah_hari_bulan = (int) date('t', strtotime($awal_bulan));
+$akhir_bulan       = sprintf('%04d-%02d-%02d', $tahun, $bulan, $jumlah_hari_bulan);
 
-$hari_ini = date('Y-m-d');
-$jam_sekarang = date('H:i:s');
+$hari_ini        = date('Y-m-d');
+$jam_sekarang    = date('H:i:s');
 $batas_pulang_ts = strtotime($jam_keluar_baku);
+
+// 1. Ambil daftar hari libur khusus (jika tabel hari_libur tersedia)
+$libur_map = [];
+$cek_tbl_libur = mysqli_query($koneksi, "SHOW TABLES LIKE 'hari_libur'");
+if ($cek_tbl_libur && mysqli_num_rows($cek_tbl_libur) > 0) {
+    $sl = $koneksi->prepare("SELECT tanggal FROM hari_libur WHERE tanggal BETWEEN ? AND ?");
+    if ($sl) {
+        $sl->bind_param("ss", $awal_bulan, $akhir_bulan);
+        $sl->execute();
+        $res_l = $sl->get_result();
+        while ($lb = $res_l->fetch_assoc()) {
+            $libur_map[$lb['tanggal']] = true;
+        }
+    }
+}
+
+// 2. Ambil riwayat presensi user pada bulan terpilih
+$presensi_map = [];
+$sr = $koneksi->prepare("SELECT * FROM presensi WHERE id_user = ? AND tanggal BETWEEN ? AND ?");
+$sr->bind_param("iss", $id_user, $awal_bulan, $akhir_bulan);
+$sr->execute();
+foreach ($sr->get_result()->fetch_all(MYSQLI_ASSOC) as $row) {
+    $presensi_map[$row['tanggal']] = $row;
+}
+
+// 3. Ambil izin/sakit approved yang bersinggungan dengan bulan terpilih
+$si = $koneksi->prepare("
+    SELECT jenis, tanggal_mulai, tanggal_selesai
+    FROM perizinan
+    WHERE id_user = ? AND status = 'approved'
+      AND tanggal_mulai <= ? AND tanggal_selesai >= ?
+");
+$si->bind_param("iss", $id_user, $akhir_bulan, $awal_bulan);
+$si->execute();
+$izin_list = $si->get_result()->fetch_all(MYSQLI_ASSOC);
+
+// 4. Susun daftar riwayat dari tanggal terbaru ke terlama
+$riwayat = [];
+for ($d = $jumlah_hari_bulan; $d >= 1; $d--) {
+    $tgl = sprintf('%04d-%02d-%02d', $tahun, $bulan, $d);
+
+    // Jika ada catatan di tabel presensi (prioritas utama)
+    if (isset($presensi_map[$tgl])) {
+        $item = $presensi_map[$tgl];
+        $item['tipe'] = 'presensi';
+        $riwayat[] = $item;
+        continue;
+    }
+
+    // Lewati hari libur khusus & akhir pekan (di luar hari_kerja)
+    $is_libur = isset($libur_map[$tgl]) || !in_array((int) date('N', strtotime($tgl)), $hari_kerja, true);
+    if ($is_libur) {
+        continue;
+    }
+
+    // Cek apakah tanggal masuk rentang izin/sakit yang disetujui
+    $izin_match = null;
+    foreach ($izin_list as $iz) {
+        if ($tgl >= $iz['tanggal_mulai'] && $tgl <= $iz['tanggal_selesai']) {
+            $izin_match = $iz;
+            break;
+        }
+    }
+
+    if ($izin_match !== null) {
+        $riwayat[] = [
+            'tipe'       => 'izin',
+            'tanggal'    => $tgl,
+            'jam_masuk'  => null,
+            'jam_keluar' => null,
+            'status'     => 'izin',
+            'jenis'      => $izin_match['jenis'] ?? 'izin',
+        ];
+    } else {
+        // Dihitung alpha jika hari kerja sudah lewat (atau hari ini sudah lewat jam keluar baku)
+        $sudah_lewat     = ($tgl < $hari_ini) || ($tgl === $hari_ini && $jam_sekarang > $jam_keluar_baku);
+        $sudah_terdaftar = ($tgl_mulai_akun === null || $tgl >= $tgl_mulai_akun);
+
+        if ($sudah_lewat && $sudah_terdaftar) {
+            $riwayat[] = [
+                'tipe'       => 'alpha',
+                'tanggal'    => $tgl,
+                'jam_masuk'  => null,
+                'jam_keluar' => null,
+                'status'     => 'alpha',
+            ];
+        }
+    }
+}
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -180,15 +275,16 @@ $batas_pulang_ts = strtotime($jam_keluar_baku);
 
                     <!-- Tabel Riwayat -->
                     <div class="card rounded-2">
-                        <div class="card-header bg-white py-3">
+                        <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                             <span class="fw-bold">Riwayat <?= $nama_bulan[$bulan] . ' ' . $tahun; ?></span>
+                            <small class="text-muted">Total: <?= count($riwayat); ?> hari</small>
                         </div>
                         <div class="table-responsive" style="max-height: 430px; overflow-y: auto;">
                             <table class="table table-hover align-middle mb-0">
                                 <thead class="table-light sticky-top">
                                     <tr>
-                                        <th>No</th>
-                                        <th >Tanggal</th>
+                                        <th class="ps-3 text-center" style="width: 60px;">No</th>
+                                        <th>Tanggal</th>
                                         <th>Jam Masuk</th>
                                         <th>Jam Keluar</th>
                                         <th>Status</th>
@@ -199,16 +295,17 @@ $batas_pulang_ts = strtotime($jam_keluar_baku);
                                         <?php $no = 1; foreach ($riwayat as $row): ?>
                                             <?php
                                             $jam_keluar = $row['jam_keluar'] ?? '';
-                                            $tgl_row = $row['tanggal'];
+                                            $tgl_row    = $row['tanggal'];
+                                            $tipe_row   = $row['tipe'];
 
                                             $pulang_awal = false;
-                                            if ($jam_keluar !== '') {
+                                            if ($tipe_row === 'presensi' && $jam_keluar !== '') {
                                                 $jam_keluar_norm = strlen($jam_keluar) === 5 ? $jam_keluar . ':00' : $jam_keluar;
                                                 $pulang_awal = strtotime($jam_keluar_norm) < $batas_pulang_ts;
                                             }
 
                                             $tidak_absen_pulang = false;
-                                            if ($jam_keluar === '' && $row['status'] !== 'alpha') {
+                                            if ($tipe_row === 'presensi' && $jam_keluar === '' && $row['status'] !== 'alpha') {
                                                 if ($tgl_row < $hari_ini) {
                                                     $tidak_absen_pulang = true;
                                                 } elseif ($tgl_row === $hari_ini && strtotime($jam_sekarang) > $batas_pulang_ts) {
@@ -227,6 +324,9 @@ $batas_pulang_ts = strtotime($jam_keluar_baku);
                                                             <span class="badge bg-success-subtle text-success border border-success-subtle">Hadir</span>
                                                         <?php elseif ($row['status'] === 'telat'): ?>
                                                             <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">Telat</span>
+                                                        <?php elseif ($row['status'] === 'izin'): ?>
+                                                            <?php $label_izin = strtolower($row['jenis'] ?? '') === 'sakit' ? 'Sakit' : 'Izin'; ?>
+                                                            <span class="badge bg-primary-subtle text-primary border border-primary-subtle"><?= $label_izin; ?></span>
                                                         <?php else: ?>
                                                             <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Alpha</span>
                                                         <?php endif; ?>

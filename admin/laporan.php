@@ -1,5 +1,6 @@
 <?php
 session_start();
+date_default_timezone_set('Asia/Jakarta');
 include '../config/koneksi.php';
 
 if (!isset($_SESSION['id_user']) || $_SESSION['role'] !== 'admin') {
@@ -13,24 +14,21 @@ if ($cek_kolom && mysqli_num_rows($cek_kolom) === 0) {
     mysqli_query($koneksi, "ALTER TABLE user ADD COLUMN status_akun ENUM('aktif', 'nonaktif') NOT NULL DEFAULT 'aktif'");
 }
 
+$hari_ini = date('Y-m-d');
+$jam_now  = date('H:i:s');
+
 // Hitung Izin Pending untuk Badge Sidebar
 $q_izin_pending = mysqli_query($koneksi, "SELECT COUNT(*) AS total FROM perizinan WHERE status = 'pending'");
-$total_izin_pending = mysqli_fetch_assoc($q_izin_pending)['total'];
+$total_izin_pending = $q_izin_pending ? (int) mysqli_fetch_assoc($q_izin_pending)['total'] : 0;
 
 // Filter Periode Bulan & Tahun (Mulai dari Desember 2026)
-$periode = (isset($_GET['periode']) && preg_match('/^\d{4}-\d{2}$/', $_GET['periode']) && $_GET['periode'] >= '2026-12') 
-    ? $_GET['periode'] 
+$periode = (isset($_GET['periode']) && preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $_GET['periode']) && $_GET['periode'] >= '2026-12')
+    ? $_GET['periode']
     : date('Y-m');
 
 $pecah_periode = explode('-', $periode);
 $tahun = (int) $pecah_periode[0];
 $bulan = (int) $pecah_periode[1];
-
-if ($bulan < 1 || $bulan > 12) {
-    $tahun = (int) date('Y');
-    $bulan = (int) date('m');
-    $periode = date('Y-m');
-}
 
 $nama_bulan = [
     1 => 'Januari', 2 => 'Februari', 3 => 'Maret', 4 => 'April',
@@ -38,38 +36,144 @@ $nama_bulan = [
     9 => 'September', 10 => 'Oktober', 11 => 'November', 12 => 'Desember'
 ];
 
-// Ambil Data Rekapitulasi per Pegawai dalam 1 Bulan (Khusus Role 'user', Admin tidak ditampilkan)
-$q_rekap = mysqli_query($koneksi, "
-    SELECT 
-        u.id_user,
-        u.nama_lengkap,
-        u.divisi,
-        u.status_akun,
-        SUM(CASE WHEN p.status = 'hadir' THEN 1 ELSE 0 END) AS total_hadir,
-        SUM(CASE WHEN p.status = 'telat' THEN 1 ELSE 0 END) AS total_telat,
-        SUM(CASE WHEN p.status = 'alpha' THEN 1 ELSE 0 END) AS total_alpha,
-        (
-            SELECT COUNT(*) 
-            FROM perizinan iz 
-            WHERE iz.id_user = u.id_user 
-              AND iz.status = 'approved' 
-              AND MONTH(iz.tanggal_mulai) = '$bulan' 
-              AND YEAR(iz.tanggal_mulai) = '$tahun'
-        ) AS total_izin
-    FROM user u
-    LEFT JOIN presensi p 
-        ON u.id_user = p.id_user 
-        AND MONTH(p.tanggal) = '$bulan' 
-        AND YEAR(p.tanggal) = '$tahun'
-    WHERE u.role = 'user'
-    GROUP BY u.id_user, u.nama_lengkap, u.divisi, u.status_akun
-    HAVING u.status_akun = 'aktif' OR (total_hadir + total_telat + total_alpha + total_izin) > 0
-    ORDER BY u.nama_lengkap ASC
-");
+// Ambil Pengaturan Kantor (jam keluar baku & hari kerja)
+$q_set = mysqli_query($koneksi, "SELECT * FROM pengaturan ORDER BY id_pengaturan ASC LIMIT 1");
+$set   = $q_set ? mysqli_fetch_assoc($q_set) : null;
+$jam_keluar_baku = $set['jam_keluar_baku'] ?? '16:00:00';
 
+$hari_kerja = array_values(array_filter(
+    array_map('intval', explode(',', $set['hari_kerja'] ?? '1,2,3,4,5')),
+    function ($n) {
+        return $n >= 1 && $n <= 7;
+    }
+));
+if (empty($hari_kerja)) {
+    $hari_kerja = [1, 2, 3, 4, 5];
+}
+
+$awal_bulan        = sprintf('%04d-%02d-01', $tahun, $bulan);
+$jumlah_hari_bulan = (int) date('t', strtotime($awal_bulan));
+$akhir_bulan       = sprintf('%04d-%02d-%02d', $tahun, $bulan, $jumlah_hari_bulan);
+
+// 1. Ambil daftar hari libur khusus (jika tabel hari_libur tersedia)
+$libur_map = [];
+$cek_tbl_libur = mysqli_query($koneksi, "SHOW TABLES LIKE 'hari_libur'");
+if ($cek_tbl_libur && mysqli_num_rows($cek_tbl_libur) > 0) {
+    $sl = $koneksi->prepare("SELECT tanggal FROM hari_libur WHERE tanggal BETWEEN ? AND ?");
+    if ($sl) {
+        $sl->bind_param("ss", $awal_bulan, $akhir_bulan);
+        $sl->execute();
+        $res_l = $sl->get_result();
+        while ($lb = $res_l->fetch_assoc()) {
+            $libur_map[$lb['tanggal']] = true;
+        }
+    }
+}
+
+// 2. Ambil semua data presensi pada bulan terpilih (dikelompokkan per pegawai & tanggal)
+$presensi_map = [];
+$sp = $koneksi->prepare("SELECT id_user, tanggal, status FROM presensi WHERE tanggal BETWEEN ? AND ?");
+if ($sp) {
+    $sp->bind_param("ss", $awal_bulan, $akhir_bulan);
+    $sp->execute();
+    $res_p = $sp->get_result();
+    while ($p = $res_p->fetch_assoc()) {
+        $presensi_map[(int) $p['id_user']][$p['tanggal']] = $p['status'];
+    }
+}
+
+// 3. Ambil semua izin/sakit approved yang bersinggungan dengan bulan terpilih
+$izin_map = [];
+$si = $koneksi->prepare("SELECT id_user, tanggal_mulai, tanggal_selesai FROM perizinan
+                         WHERE status = 'approved' AND tanggal_mulai <= ? AND tanggal_selesai >= ?");
+if ($si) {
+    $si->bind_param("ss", $akhir_bulan, $awal_bulan);
+    $si->execute();
+    $res_i = $si->get_result();
+    while ($iz = $res_i->fetch_assoc()) {
+        $izin_map[(int) $iz['id_user']][] = [
+            'tanggal_mulai'   => $iz['tanggal_mulai'],
+            'tanggal_selesai' => $iz['tanggal_selesai'],
+        ];
+    }
+}
+
+// 4. Hitung Rekapitulasi per Pegawai (Khusus Role 'user', Admin tidak ditampilkan)
+$q_users = mysqli_query($koneksi, "SELECT * FROM user WHERE role = 'user' ORDER BY nama_lengkap ASC");
 $data_rekap = [];
-while ($r = mysqli_fetch_assoc($q_rekap)) {
-    $data_rekap[] = $r;
+
+if ($q_users) {
+    while ($u = mysqli_fetch_assoc($q_users)) {
+        $id_u           = (int) $u['id_user'];
+        $status_akun    = $u['status_akun'] ?? 'aktif';
+        $tgl_mulai_akun = !empty($u['created_at']) ? date('Y-m-d', strtotime($u['created_at'])) : null;
+        $tgl_nonaktif   = !empty($u['tgl_nonaktif']) ? date('Y-m-d', strtotime($u['tgl_nonaktif'])) : null;
+
+        $total_hadir = 0;
+        $total_telat = 0;
+        $total_izin  = 0;
+        $total_alpha = 0;
+
+        for ($d = 1; $d <= $jumlah_hari_bulan; $d++) {
+            $tgl = sprintf('%04d-%02d-%02d', $tahun, $bulan, $d);
+
+            // Jika sudah ada catatan di tabel presensi pada tanggal ini
+            if (isset($presensi_map[$id_u][$tgl])) {
+                $st = $presensi_map[$id_u][$tgl];
+                if ($st === 'hadir') {
+                    $total_hadir++;
+                } elseif ($st === 'telat') {
+                    $total_telat++;
+                } else {
+                    $total_alpha++;
+                }
+                continue;
+            }
+
+            // Lewati hari libur khusus & hari di luar hari_kerja
+            $is_libur = isset($libur_map[$tgl]) || !in_array((int) date('N', strtotime($tgl)), $hari_kerja, true);
+            if ($is_libur) {
+                continue;
+            }
+
+            // Cek apakah tanggal masuk rentang izin/sakit yang disetujui
+            $ada_izin = false;
+            if (!empty($izin_map[$id_u])) {
+                foreach ($izin_map[$id_u] as $iz) {
+                    if ($tgl >= $iz['tanggal_mulai'] && $tgl <= $iz['tanggal_selesai']) {
+                        $ada_izin = true;
+                        break;
+                    }
+                }
+            }
+
+            if ($ada_izin) {
+                $total_izin++;
+            } else {
+                // Dihitung alpha otomatis jika hari kerja sudah lewat (atau hari ini sudah lewat jam keluar baku)
+                $sudah_lewat     = ($tgl < $hari_ini) || ($tgl === $hari_ini && $jam_now > $jam_keluar_baku);
+                $sudah_terdaftar = ($tgl_mulai_akun === null || $tgl >= $tgl_mulai_akun);
+                $masih_aktif     = ($status_akun === 'aktif') || ($tgl_nonaktif !== null && $tgl <= $tgl_nonaktif);
+
+                if ($sudah_lewat && $sudah_terdaftar && $masih_aktif) {
+                    $total_alpha++;
+                }
+            }
+        }
+
+        if ($status_akun === 'aktif' || ($total_hadir + $total_telat + $total_alpha + $total_izin) > 0) {
+            $data_rekap[] = [
+                'id_user'      => $id_u,
+                'nama_lengkap' => $u['nama_lengkap'],
+                'divisi'       => $u['divisi'] ?? null,
+                'status_akun'  => $status_akun,
+                'total_hadir'  => $total_hadir,
+                'total_telat'  => $total_telat,
+                'total_izin'   => $total_izin,
+                'total_alpha'  => $total_alpha,
+            ];
+        }
+    }
 }
 ?>
 <!DOCTYPE html>

@@ -1,5 +1,6 @@
 <?php
 session_start();
+date_default_timezone_set('Asia/Jakarta');
 include "../config/koneksi.php";
 
 if (!isset($_SESSION['id_user']) || $_SESSION['role'] !== 'admin') {
@@ -7,154 +8,176 @@ if (!isset($_SESSION['id_user']) || $_SESSION['role'] !== 'admin') {
     exit;
 }
 
-// Pastikan kolom status_akun tersedia
+// Pastikan kolom status_akun & tgl_nonaktif tersedia
 $cek_kolom = mysqli_query($koneksi, "SHOW COLUMNS FROM user LIKE 'status_akun'");
 if ($cek_kolom && mysqli_num_rows($cek_kolom) === 0) {
     mysqli_query($koneksi, "ALTER TABLE user ADD COLUMN status_akun ENUM('aktif', 'nonaktif') NOT NULL DEFAULT 'aktif'");
 }
+$cek_nonaktif = mysqli_query($koneksi, "SHOW COLUMNS FROM user LIKE 'tgl_nonaktif'");
+if ($cek_nonaktif && mysqli_num_rows($cek_nonaktif) === 0) {
+    mysqli_query($koneksi, "ALTER TABLE user ADD COLUMN tgl_nonaktif DATE NULL");
+}
 
 $id_admin_login = (int) $_SESSION['id_user'];
 $nama_admin     = $_SESSION['nama_lengkap'] ?? 'Admin';
-$pesan          = "";
-$tipe_pesan     = "success";
+$hari_ini       = date('Y-m-d');
 
-// Hitung izin pending untuk badge sidebar
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $flash = ['tipe' => 'danger', 'pesan' => 'Permintaan tidak valid.'];
+
+    // 1. Tambah Pegawai Baru
+    if (isset($_POST['tambah_user'])) {
+        $nama_lengkap = trim($_POST['nama_lengkap'] ?? '');
+        $username     = trim($_POST['username'] ?? '');
+        $password_raw = $_POST['password'] ?? '';
+        $divisi       = trim($_POST['divisi'] ?? '');
+        $divisi_db    = ($divisi === '') ? null : $divisi;
+        $role         = (($_POST['role'] ?? 'user') === 'admin') ? 'admin' : 'user';
+
+        if ($nama_lengkap === '' || $username === '' || $password_raw === '') {
+            $flash = ['tipe' => 'warning', 'pesan' => 'Nama lengkap, username, dan password wajib diisi.'];
+        } else {
+            $st_cek = $koneksi->prepare("SELECT id_user FROM user WHERE username = ? LIMIT 1");
+            $st_cek->bind_param("s", $username);
+            $st_cek->execute();
+            if ($st_cek->get_result()->num_rows > 0) {
+                $flash = ['tipe' => 'warning', 'pesan' => "Username '$username' sudah digunakan. Pilih username lain."];
+            } else {
+                $password_hash = password_hash($password_raw, PASSWORD_DEFAULT);
+                $st_ins = $koneksi->prepare("INSERT INTO user (nama_lengkap, username, password, divisi, role, status_akun) VALUES (?, ?, ?, ?, ?, 'aktif')");
+                $st_ins->bind_param("sssss", $nama_lengkap, $username, $password_hash, $divisi_db, $role);
+                if ($st_ins->execute()) {
+                    $flash = ['tipe' => 'success', 'pesan' => 'Data pegawai berhasil ditambahkan.'];
+                } else {
+                    $flash = ['tipe' => 'danger', 'pesan' => 'Gagal menambahkan data pegawai.'];
+                }
+            }
+        }
+    }
+
+    // 2. Edit Data Pegawai
+    elseif (isset($_POST['edit_user'])) {
+        $id_edit      = (int) ($_POST['id_user'] ?? 0);
+        $nama_lengkap = trim($_POST['nama_lengkap'] ?? '');
+        $username     = trim($_POST['username'] ?? '');
+        $divisi       = trim($_POST['divisi'] ?? '');
+        $divisi_db    = ($divisi === '') ? null : $divisi;
+        $role         = (($_POST['role'] ?? 'user') === 'admin') ? 'admin' : 'user';
+        $password_raw = $_POST['password'] ?? '';
+
+        if ($id_edit === $id_admin_login) {
+            $role = 'admin'; // Cegah admin mengubah role akunnya sendiri
+        }
+
+        if ($id_edit <= 0 || $nama_lengkap === '' || $username === '') {
+            $flash = ['tipe' => 'warning', 'pesan' => 'Nama lengkap dan username wajib diisi.'];
+        } else {
+            $st_cek = $koneksi->prepare("SELECT id_user FROM user WHERE username = ? AND id_user != ? LIMIT 1");
+            $st_cek->bind_param("si", $username, $id_edit);
+            $st_cek->execute();
+            if ($st_cek->get_result()->num_rows > 0) {
+                $flash = ['tipe' => 'warning', 'pesan' => "Username '$username' sudah digunakan akun lain."];
+            } else {
+                if ($password_raw !== '') {
+                    $password_hash = password_hash($password_raw, PASSWORD_DEFAULT);
+                    $st_upd = $koneksi->prepare("UPDATE user SET nama_lengkap = ?, username = ?, password = ?, divisi = ?, role = ? WHERE id_user = ?");
+                    $st_upd->bind_param("sssssi", $nama_lengkap, $username, $password_hash, $divisi_db, $role, $id_edit);
+                } else {
+                    $st_upd = $koneksi->prepare("UPDATE user SET nama_lengkap = ?, username = ?, divisi = ?, role = ? WHERE id_user = ?");
+                    $st_upd->bind_param("ssssi", $nama_lengkap, $username, $divisi_db, $role, $id_edit);
+                }
+
+                if ($st_upd->execute()) {
+                    if ($id_edit === $id_admin_login) {
+                        $_SESSION['nama_lengkap'] = $nama_lengkap;
+                    }
+                    $flash = ['tipe' => 'success', 'pesan' => 'Data pegawai berhasil diperbarui.'];
+                } else {
+                    $flash = ['tipe' => 'danger', 'pesan' => 'Gagal memperbarui data pegawai.'];
+                }
+            }
+        }
+    }
+
+    // 3. Ubah Status Aktif / Nonaktif (beserta pencatatan tgl_nonaktif)
+    elseif (isset($_POST['toggle_status'])) {
+        $id_target = (int) ($_POST['id_user'] ?? 0);
+        if ($id_target === $id_admin_login) {
+            $flash = ['tipe' => 'warning', 'pesan' => 'Anda tidak dapat menonaktifkan akun Anda sendiri.'];
+        } elseif ($id_target > 0) {
+            $st_cek = $koneksi->prepare("SELECT status_akun FROM user WHERE id_user = ? LIMIT 1");
+            $st_cek->bind_param("i", $id_target);
+            $st_cek->execute();
+            $row_u = $st_cek->get_result()->fetch_assoc();
+
+            if ($row_u) {
+                if ($row_u['status_akun'] === 'aktif') {
+                    $st_upd = $koneksi->prepare("UPDATE user SET status_akun = 'nonaktif', tgl_nonaktif = ? WHERE id_user = ?");
+                    $st_upd->bind_param("si", $hari_ini, $id_target);
+                    $status_baru = 'NONAKTIF';
+                } else {
+                    $st_upd = $koneksi->prepare("UPDATE user SET status_akun = 'aktif', tgl_nonaktif = NULL WHERE id_user = ?");
+                    $st_upd->bind_param("i", $id_target);
+                    $status_baru = 'AKTIF';
+                }
+
+                if ($st_upd->execute()) {
+                    $flash = ['tipe' => 'success', 'pesan' => "Status akun berhasil diubah menjadi $status_baru."];
+                } else {
+                    $flash = ['tipe' => 'danger', 'pesan' => 'Gagal mengubah status akun.'];
+                }
+            }
+        }
+    }
+
+    // 4. Hapus Permanen (Hanya jika belum punya riwayat presensi/perizinan)
+    elseif (isset($_POST['hapus_user'])) {
+        $id_hapus = (int) ($_POST['id_user'] ?? 0);
+        if ($id_hapus === $id_admin_login) {
+            $flash = ['tipe' => 'warning', 'pesan' => 'Anda tidak dapat menghapus akun Anda sendiri.'];
+        } elseif ($id_hapus > 0) {
+            $st_p = $koneksi->prepare("SELECT COUNT(*) AS jml FROM presensi WHERE id_user = ?");
+            $st_p->bind_param("i", $id_hapus);
+            $st_p->execute();
+            $jml_p = (int) $st_p->get_result()->fetch_assoc()['jml'];
+
+            $st_i = $koneksi->prepare("SELECT COUNT(*) AS jml FROM perizinan WHERE id_user = ?");
+            $st_i->bind_param("i", $id_hapus);
+            $st_i->execute();
+            $jml_i = (int) $st_i->get_result()->fetch_assoc()['jml'];
+
+            if (($jml_p + $jml_i) > 0) {
+                $flash = ['tipe' => 'warning', 'pesan' => 'Pegawai ini sudah memiliki riwayat presensi/izin sehingga tidak bisa dihapus permanen. Gunakan tombol Nonaktifkan agar riwayat tetap tersimpan.'];
+            } else {
+                $st_del = $koneksi->prepare("DELETE FROM user WHERE id_user = ?");
+                $st_del->bind_param("i", $id_hapus);
+                if ($st_del->execute() && $st_del->affected_rows > 0) {
+                    $flash = ['tipe' => 'success', 'pesan' => 'Akun pegawai berhasil dihapus permanen.'];
+                } else {
+                    $flash = ['tipe' => 'danger', 'pesan' => 'Gagal menghapus data pegawai.'];
+                }
+            }
+        }
+    }
+
+    $_SESSION['flash'] = $flash;
+    header("Location: kelolauser.php");
+    exit;
+}
+
+$flash = $_SESSION['flash'] ?? null;
+unset($_SESSION['flash']);
+
+// Hitung izin pending untuk badge sidebar (Khusus role 'user')
 $total_izin_pending = 0;
-$q_pending = @mysqli_query($koneksi, "SELECT COUNT(*) AS jml FROM perizinan WHERE status = 'pending'");
+$q_pending = @mysqli_query($koneksi, "SELECT COUNT(*) AS jml FROM perizinan iz JOIN user u ON iz.id_user = u.id_user WHERE iz.status = 'pending' AND u.role = 'user'");
 if ($q_pending && $row_p = mysqli_fetch_assoc($q_pending)) {
     $total_izin_pending = (int) $row_p['jml'];
 }
 
-// 1. Tambah Pegawai Baru
-if (isset($_POST['tambah_user'])) {
-    $nama_lengkap = mysqli_real_escape_string($koneksi, trim($_POST['nama_lengkap']));
-    $username     = mysqli_real_escape_string($koneksi, trim($_POST['username']));
-    $password_raw = $_POST['password'];
-    $divisi       = mysqli_real_escape_string($koneksi, trim($_POST['divisi']));
-    $role         = $_POST['role'] === 'admin' ? 'admin' : 'user';
-
-    if ($nama_lengkap === '' || $username === '' || $password_raw === '') {
-        $pesan = "Nama lengkap, username, dan password wajib diisi.";
-        $tipe_pesan = "warning";
-    } else {
-        $cek_username = mysqli_query($koneksi, "SELECT id_user FROM user WHERE username = '$username' LIMIT 1");
-        if (mysqli_num_rows($cek_username) > 0) {
-            $pesan = "Username '$username' sudah digunakan. Pilih username lain.";
-            $tipe_pesan = "warning";
-        } else {
-            $password_hash = password_hash($password_raw, PASSWORD_DEFAULT);
-            $sql = "INSERT INTO user (nama_lengkap, username, password, divisi, role, status_akun)
-                    VALUES ('$nama_lengkap', '$username', '$password_hash', '$divisi', '$role', 'aktif')";
-            if (mysqli_query($koneksi, $sql)) {
-                $pesan = "Data pegawai berhasil ditambahkan.";
-                $tipe_pesan = "success";
-            } else {
-                $pesan = "Gagal menambahkan data pegawai.";
-                $tipe_pesan = "danger";
-            }
-        }
-    }
-}
-
-// 2. Edit Data Pegawai
-if (isset($_POST['edit_user'])) {
-    $id_edit      = (int) $_POST['id_user'];
-    $nama_lengkap = mysqli_real_escape_string($koneksi, trim($_POST['nama_lengkap']));
-    $username     = mysqli_real_escape_string($koneksi, trim($_POST['username']));
-    $divisi       = mysqli_real_escape_string($koneksi, trim($_POST['divisi']));
-    $role         = $_POST['role'] === 'admin' ? 'admin' : 'user';
-    $password_raw = $_POST['password'];
-
-    if ($id_edit === $id_admin_login) {
-        $role = 'admin'; // Cegah admin mengubah role akunnya sendiri
-    }
-
-    $cek_username = mysqli_query($koneksi, "SELECT id_user FROM user WHERE username = '$username' AND id_user != $id_edit LIMIT 1");
-    if (mysqli_num_rows($cek_username) > 0) {
-        $pesan = "Username '$username' sudah digunakan akun lain.";
-        $tipe_pesan = "warning";
-    } else {
-        if ($password_raw !== '') {
-            $password_hash = password_hash($password_raw, PASSWORD_DEFAULT);
-            $sql = "UPDATE user SET 
-                        nama_lengkap = '$nama_lengkap',
-                        username = '$username',
-                        password = '$password_hash',
-                        divisi = '$divisi',
-                        role = '$role'
-                    WHERE id_user = $id_edit";
-        } else {
-            $sql = "UPDATE user SET 
-                        nama_lengkap = '$nama_lengkap',
-                        username = '$username',
-                        divisi = '$divisi',
-                        role = '$role'
-                    WHERE id_user = $id_edit";
-        }
-
-        if (mysqli_query($koneksi, $sql)) {
-            if ($id_edit === $id_admin_login) {
-                $_SESSION['nama_lengkap'] = $_POST['nama_lengkap'];
-                $nama_admin = $_POST['nama_lengkap'];
-            }
-            $pesan = "Data pegawai berhasil diperbarui.";
-            $tipe_pesan = "success";
-        } else {
-            $pesan = "Gagal memperbarui data pegawai.";
-            $tipe_pesan = "danger";
-        }
-    }
-}
-
-// 3. Ubah Status Aktif / Nonaktif
-if (isset($_GET['toggle_status'])) {
-    $id_target = (int) $_GET['toggle_status'];
-    if ($id_target === $id_admin_login) {
-        $pesan = "Anda tidak dapat menonaktifkan akun Anda sendiri.";
-        $tipe_pesan = "warning";
-    } else {
-        $q_cek = mysqli_query($koneksi, "SELECT status_akun FROM user WHERE id_user = $id_target LIMIT 1");
-        if ($row_u = mysqli_fetch_assoc($q_cek)) {
-            $status_baru = ($row_u['status_akun'] === 'aktif') ? 'nonaktif' : 'aktif';
-            if (mysqli_query($koneksi, "UPDATE user SET status_akun = '$status_baru' WHERE id_user = $id_target")) {
-                $pesan = "Status akun berhasil diubah menjadi " . strtoupper($status_baru) . ".";
-                $tipe_pesan = "success";
-            }
-        }
-    }
-}
-
-// 4. Hapus Permanen (Hanya diizinkan jika belum punya riwayat presensi/perizinan)
-if (isset($_GET['hapus'])) {
-    $id_hapus = (int) $_GET['hapus'];
-    if ($id_hapus === $id_admin_login) {
-        $pesan = "Anda tidak dapat menghapus akun Anda sendiri.";
-        $tipe_pesan = "warning";
-    } else {
-        $q_cek_p = mysqli_query($koneksi, "SELECT COUNT(*) AS jml FROM presensi WHERE id_user = $id_hapus");
-        $jml_p   = (int) mysqli_fetch_assoc($q_cek_p)['jml'];
-
-        $q_cek_i = mysqli_query($koneksi, "SELECT COUNT(*) AS jml FROM perizinan WHERE id_user = $id_hapus");
-        $jml_i   = (int) mysqli_fetch_assoc($q_cek_i)['jml'];
-
-        if (($jml_p + $jml_i) > 0) {
-            $pesan = "Pegawai ini sudah memiliki riwayat presensi/izin sehingga tidak bisa dihapus permanen. Gunakan tombol Nonaktifkan agar riwayat tetap tersimpan.";
-            $tipe_pesan = "warning";
-        } else {
-            if (mysqli_query($koneksi, "DELETE FROM user WHERE id_user = $id_hapus")) {
-                $pesan = "Akun pegawai berhasil dihapus permanen.";
-                $tipe_pesan = "success";
-            } else {
-                $pesan = "Gagal menghapus data pegawai.";
-                $tipe_pesan = "danger";
-            }
-        }
-    }
-}
-
 // Ambil semua data pegawai beserta jumlah riwayatnya
 $q_users = mysqli_query($koneksi, "
-    SELECT 
+    SELECT
         u.*,
         (SELECT COUNT(*) FROM presensi p WHERE p.id_user = u.id_user) AS jml_presensi,
         (SELECT COUNT(*) FROM perizinan iz WHERE iz.id_user = u.id_user) AS jml_izin
@@ -272,7 +295,7 @@ $q_users = mysqli_query($koneksi, "
             <!-- Area Konten -->
             <div class="col-md-9 col-lg-10 p-0">
                 <!-- Topbar -->
-                <header class="bg-white border-bottom px-3 px-md-4 py-3 d-flex justify-content-between align-items-center">
+                <header class="bg-white border-bottom px-3 px-md-4 py-3 d-flex flex-wrap gap-2 justify-content-between align-items-center">
                     <div>
                         <h6 class="fw-bold mb-0">Data Pegawai</h6>
                         <small class="text-muted">Kelola akun pegawai dan administrator</small>
@@ -286,9 +309,9 @@ $q_users = mysqli_query($koneksi, "
 
                 <!-- Isi Halaman -->
                 <main class="p-3 p-md-4">
-                    <?php if ($pesan !== ""): ?>
-                        <div class="alert alert-<?= $tipe_pesan; ?> alert-dismissible fade show" role="alert">
-                            <?= htmlspecialchars($pesan); ?>
+                    <?php if ($flash): ?>
+                        <div class="alert alert-<?= htmlspecialchars($flash['tipe']); ?> alert-dismissible fade show" role="alert">
+                            <?= htmlspecialchars($flash['pesan']); ?>
                             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
                         </div>
                     <?php endif; ?>
@@ -300,9 +323,9 @@ $q_users = mysqli_query($koneksi, "
                                 + Tambah Pegawai
                             </button>
                         </div>
-                        <div class="table-responsive">
+                        <div class="table-responsive" style="max-height: 480px; overflow-y: auto;">
                             <table class="table table-hover align-middle text-nowrap mb-0">
-                                <thead class="table-light">
+                                <thead class="table-light sticky-top">
                                     <tr>
                                         <th class="ps-3">No</th>
                                         <th>Nama Lengkap</th>
@@ -314,12 +337,15 @@ $q_users = mysqli_query($koneksi, "
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <?php if (mysqli_num_rows($q_users) > 0): ?>
+                                    <?php if ($q_users && mysqli_num_rows($q_users) > 0): ?>
                                         <?php $no = 1; while ($row = mysqli_fetch_assoc($q_users)): ?>
                                         <?php
-                                            $punya_riwayat = ((int)$row['jml_presensi'] + (int)$row['jml_izin']) > 0;
-                                            $is_self = ((int)$row['id_user'] === $id_admin_login);
-                                            $is_aktif = ($row['status_akun'] === 'aktif');
+                                            $punya_riwayat    = ((int) $row['jml_presensi'] + (int) $row['jml_izin']) > 0;
+                                            $is_self          = ((int) $row['id_user'] === $id_admin_login);
+                                            $is_aktif         = ($row['status_akun'] === 'aktif');
+                                            $confirm_nonaktif = htmlspecialchars(json_encode('Nonaktifkan akun ' . $row['nama_lengkap'] . '? Pegawai ini tidak akan bisa login, namun riwayat absen tetap tersimpan.'), ENT_QUOTES, 'UTF-8');
+                                            $confirm_aktif    = htmlspecialchars(json_encode('Aktifkan kembali akun ' . $row['nama_lengkap'] . '?'), ENT_QUOTES, 'UTF-8');
+                                            $confirm_hapus    = htmlspecialchars(json_encode('Hapus permanen akun ' . $row['nama_lengkap'] . '?'), ENT_QUOTES, 'UTF-8');
                                         ?>
                                         <tr class="<?= !$is_aktif ? 'table-secondary text-muted' : ''; ?>">
                                             <td class="ps-3"><?= $no++; ?></td>
@@ -345,36 +371,36 @@ $q_users = mysqli_query($koneksi, "
                                                     class="btn btn-sm btn-outline-primary"
                                                     data-bs-toggle="modal"
                                                     data-bs-target="#modalEdit"
-                                                    data-id="<?= $row['id_user']; ?>"
-                                                    data-nama="<?= htmlspecialchars($row['nama_lengkap']); ?>"
-                                                    data-username="<?= htmlspecialchars($row['username']); ?>"
-                                                    data-divisi="<?= htmlspecialchars($row['divisi'] ?? ''); ?>"
-                                                    data-role="<?= $row['role']; ?>"
+                                                    data-id="<?= (int) $row['id_user']; ?>"
+                                                    data-nama="<?= htmlspecialchars($row['nama_lengkap'], ENT_QUOTES, 'UTF-8'); ?>"
+                                                    data-username="<?= htmlspecialchars($row['username'], ENT_QUOTES, 'UTF-8'); ?>"
+                                                    data-divisi="<?= htmlspecialchars($row['divisi'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
+                                                    data-role="<?= htmlspecialchars($row['role'], ENT_QUOTES, 'UTF-8'); ?>"
                                                     data-self="<?= $is_self ? '1' : '0'; ?>">
                                                     Edit
                                                 </button>
 
                                                 <?php if (!$is_self): ?>
-                                                    <?php if ($is_aktif): ?>
-                                                        <a href="kelolauser.php?toggle_status=<?= $row['id_user']; ?>"
-                                                           class="btn btn-sm btn-outline-warning"
-                                                           onclick="return confirm('Nonaktifkan akun <?= htmlspecialchars($row['nama_lengkap']); ?>? Pegawai ini tidak akan bisa login, namun riwayat absen tetap tersimpan.');">
-                                                            Nonaktifkan
-                                                        </a>
-                                                    <?php else: ?>
-                                                        <a href="kelolauser.php?toggle_status=<?= $row['id_user']; ?>"
-                                                           class="btn btn-sm btn-outline-success"
-                                                           onclick="return confirm('Aktifkan kembali akun <?= htmlspecialchars($row['nama_lengkap']); ?>?');">
-                                                            Aktifkan
-                                                        </a>
-                                                    <?php endif; ?>
+                                                    <form method="POST" class="d-inline">
+                                                        <input type="hidden" name="id_user" value="<?= (int) $row['id_user']; ?>">
+                                                        <?php if ($is_aktif): ?>
+                                                            <button type="submit" name="toggle_status" class="btn btn-sm btn-outline-warning" onclick="return confirm(<?= $confirm_nonaktif; ?>);">
+                                                                Nonaktifkan
+                                                            </button>
+                                                        <?php else: ?>
+                                                            <button type="submit" name="toggle_status" class="btn btn-sm btn-outline-success" onclick="return confirm(<?= $confirm_aktif; ?>);">
+                                                                Aktifkan
+                                                            </button>
+                                                        <?php endif; ?>
+                                                    </form>
 
                                                     <?php if (!$punya_riwayat): ?>
-                                                        <a href="kelolauser.php?hapus=<?= $row['id_user']; ?>"
-                                                           class="btn btn-sm btn-outline-danger"
-                                                           onclick="return confirm('Hapus permanen akun <?= htmlspecialchars($row['nama_lengkap']); ?>?');">
-                                                            Hapus
-                                                        </a>
+                                                        <form method="POST" class="d-inline">
+                                                            <input type="hidden" name="id_user" value="<?= (int) $row['id_user']; ?>">
+                                                            <button type="submit" name="hapus_user" class="btn btn-sm btn-outline-danger" onclick="return confirm(<?= $confirm_hapus; ?>);">
+                                                                Hapus
+                                                            </button>
+                                                        </form>
                                                     <?php endif; ?>
                                                 <?php endif; ?>
                                             </td>

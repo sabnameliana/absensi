@@ -1,9 +1,10 @@
 <?php
 session_start();
-include '../config/koneksi.php'; // Ubah jadi '../koneksi.php' jika file ada di luar folder config
+date_default_timezone_set('Asia/Jakarta');
+include '../config/koneksi.php';
 
 if (!isset($_SESSION['id_user']) || $_SESSION['role'] !== 'admin') {
-    header("Location: ../login.php");
+    header("Location: ../index.php");
     exit;
 }
 
@@ -31,7 +32,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['aksi_izin'])) {
                 $flash = ['tipe' => 'warning', 'pesan' => 'Pengajuan ini sudah diproses sebelumnya.'];
             }
         } else {
-            $flash = ['tipe' => 'danger', 'pesan' => 'Gagal memperbarui status: ' . $koneksi->error];
+            $flash = ['tipe' => 'danger', 'pesan' => 'Gagal memperbarui status pengajuan.'];
         }
     }
 
@@ -43,19 +44,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['aksi_izin'])) {
 $flash = $_SESSION['flash'] ?? null;
 unset($_SESSION['flash']);
 
-// Hitung Izin Pending untuk Badge Sidebar
-$q_izin_pending = mysqli_query($koneksi, "SELECT COUNT(*) AS total FROM perizinan WHERE status = 'pending'");
-$total_izin_pending = (int) mysqli_fetch_assoc($q_izin_pending)['total'];
+// Hitung Izin Pending untuk Badge Sidebar (Khusus role 'user')
+$q_izin_pending = mysqli_query($koneksi, "SELECT COUNT(*) AS total FROM perizinan iz JOIN user u ON iz.id_user = u.id_user WHERE iz.status = 'pending' AND u.role = 'user'");
+$total_izin_pending = $q_izin_pending ? (int) mysqli_fetch_assoc($q_izin_pending)['total'] : 0;
 
 // Ambil Data Perizinan + Data Pegawai
-$where = ($filter !== 'semua') ? "WHERE p.status = '$filter'" : "";
-$q_perizinan = mysqli_query($koneksi, "
-    SELECT p.*, u.nama_lengkap, u.divisi 
-    FROM perizinan p 
-    JOIN user u ON p.id_user = u.id_user 
-    $where
-    ORDER BY FIELD(p.status, 'pending', 'approved', 'rejected'), p.id_perizinan DESC
-");
+if ($filter !== 'semua') {
+    $st_izin = $koneksi->prepare("
+        SELECT p.*, u.nama_lengkap, u.divisi
+        FROM perizinan p
+        JOIN user u ON p.id_user = u.id_user
+        WHERE p.status = ? AND u.role = 'user'
+        ORDER BY FIELD(p.status, 'pending', 'approved', 'rejected'), p.id_perizinan DESC
+    ");
+    $st_izin->bind_param("s", $filter);
+    $st_izin->execute();
+    $q_perizinan = $st_izin->get_result();
+} else {
+    $q_perizinan = mysqli_query($koneksi, "
+        SELECT p.*, u.nama_lengkap, u.divisi
+        FROM perizinan p
+        JOIN user u ON p.id_user = u.id_user
+        WHERE u.role = 'user'
+        ORDER BY FIELD(p.status, 'pending', 'approved', 'rejected'), p.id_perizinan DESC
+    ");
+}
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -167,7 +180,7 @@ $q_perizinan = mysqli_query($koneksi, "
             <!-- Area Konten -->
             <div class="col-md-9 col-lg-10 p-0">
                 <!-- Topbar -->
-                <header class="bg-white border-bottom px-4 py-3 d-flex justify-content-between align-items-center">
+                <header class="bg-white border-bottom px-3 px-md-4 py-3 d-flex flex-wrap gap-2 justify-content-between align-items-center">
                     <div>
                         <h6 class="fw-bold mb-0">Kelola Perizinan</h6>
                         <small class="text-muted">Persetujuan izin dan sakit pegawai</small>
@@ -181,7 +194,7 @@ $q_perizinan = mysqli_query($koneksi, "
 
                 <main class="p-3 p-md-4">
                     <?php if ($flash): ?>
-                        <div class="alert alert-<?= $flash['tipe']; ?> alert-dismissible fade show" role="alert">
+                        <div class="alert alert-<?= htmlspecialchars($flash['tipe']); ?> alert-dismissible fade show" role="alert">
                             <?= htmlspecialchars($flash['pesan']); ?>
                             <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
                         </div>
@@ -208,9 +221,9 @@ $q_perizinan = mysqli_query($koneksi, "
                         <div class="card-header bg-white py-3">
                             <span class="fw-bold">Daftar Pengajuan Izin</span>
                         </div>
-                        <div class="table-responsive">
+                        <div class="table-responsive" style="max-height: 480px; overflow-y: auto;">
                             <table class="table table-hover align-middle text-nowrap mb-0">
-                                <thead class="table-light">
+                                <thead class="table-light sticky-top">
                                     <tr>
                                         <th class="ps-3">No</th>
                                         <th>Pegawai</th>
@@ -223,7 +236,7 @@ $q_perizinan = mysqli_query($koneksi, "
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <?php if (mysqli_num_rows($q_perizinan) > 0): ?>
+                                    <?php if ($q_perizinan && mysqli_num_rows($q_perizinan) > 0): ?>
                                         <?php $no = 1;
                                         while ($row = mysqli_fetch_assoc($q_perizinan)): ?>
                                             <tr>
@@ -244,9 +257,10 @@ $q_perizinan = mysqli_query($koneksi, "
                                                 </td>
                                                 <td>
                                                     <?php if (!empty($row['bukti_file'])): ?>
+                                                        <?php $bukti_aman = basename($row['bukti_file']); ?>
                                                         <button type="button" class="btn btn-sm btn-outline-primary"
                                                             data-bs-toggle="modal" data-bs-target="#modalBukti"
-                                                            data-file="../uploads/bukti_izin/<?= htmlspecialchars($row['bukti_file']); ?>">
+                                                            data-file="../uploads/bukti_izin/<?= htmlspecialchars($bukti_aman, ENT_QUOTES, 'UTF-8'); ?>">
                                                             Lihat File
                                                         </button>
                                                     <?php else: ?>
@@ -306,7 +320,7 @@ $q_perizinan = mysqli_query($koneksi, "
                 </div>
                 <div class="modal-body text-center p-2 p-md-3" id="isiBukti"></div>
                 <div class="modal-footer justify-content-between">
-                    <a href="#" id="linkBukti" target="_blank" class="btn btn-sm btn-link text-decoration-none">Buka di tab baru</a>
+                    <a href="#" id="linkBukti" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-link text-decoration-none">Buka di tab baru</a>
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Tutup</button>
                 </div>
             </div>
@@ -315,19 +329,35 @@ $q_perizinan = mysqli_query($koneksi, "
 
     <script src="../asset/js/bootstrap.bundle.min.js"></script>
     <script>
-        // Tampilkan bukti (gambar / PDF) di dalam pop-up
         const modalBukti = document.getElementById('modalBukti');
         const isiBukti = document.getElementById('isiBukti');
         const linkBukti = document.getElementById('linkBukti');
+        const allowedExt = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'pdf'];
 
         modalBukti.addEventListener('show.bs.modal', (e) => {
-            const file = e.relatedTarget.getAttribute('data-file');
-            const ext = file.split('.').pop().toLowerCase();
+            const file = e.relatedTarget.getAttribute('data-file') || '';
+            const ext = file.split('?')[0].split('.').pop().toLowerCase();
             linkBukti.href = file;
-            if (ext === 'pdf') {
-                isiBukti.innerHTML = '<iframe src="' + file + '" style="width:100%;height:70vh;border:0;"></iframe>';
+            isiBukti.innerHTML = '';
+
+            if (!allowedExt.includes(ext)) {
+                const msg = document.createElement('p');
+                msg.className = 'text-muted mb-0 py-3';
+                msg.textContent = 'Pratinjau tidak tersedia untuk jenis file ini. Silakan buka di tab baru.';
+                isiBukti.appendChild(msg);
+            } else if (ext === 'pdf') {
+                const frame = document.createElement('iframe');
+                frame.src = file;
+                frame.style.width = '100%';
+                frame.style.height = '70vh';
+                frame.style.border = '0';
+                isiBukti.appendChild(frame);
             } else {
-                isiBukti.innerHTML = '<img src="' + file + '" class="img-fluid rounded" alt="Bukti">';
+                const img = document.createElement('img');
+                img.src = file;
+                img.className = 'img-fluid rounded';
+                img.alt = 'Bukti';
+                isiBukti.appendChild(img);
             }
         });
         modalBukti.addEventListener('hidden.bs.modal', () => {
