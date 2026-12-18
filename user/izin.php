@@ -27,6 +27,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajukan'])) {
     $nama_file = null;
 
     $valid_tgl = fn($t) => (bool) preg_match('/^\d{4}-\d{2}-\d{2}$/', $t) && strtotime($t) !== false;
+    $f = $_FILES['bukti_file'] ?? null;
 
     if (!in_array($jenis, ['izin', 'sakit'], true)) {
         $flash = ['tipe' => 'danger', 'pesan' => 'Jenis pengajuan tidak valid.'];
@@ -36,17 +37,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajukan'])) {
         $flash = ['tipe' => 'danger', 'pesan' => 'Tanggal selesai tidak boleh sebelum tanggal mulai.'];
     } elseif ($ket === '') {
         $flash = ['tipe' => 'danger', 'pesan' => 'Keterangan wajib diisi.'];
-    } elseif (!empty($_FILES['bukti_file']['name'])) {
-        $f = $_FILES['bukti_file'];
+    } elseif (!$f || empty($f['name']) || (int) $f['error'] === UPLOAD_ERR_NO_FILE) {
+        $flash = ['tipe' => 'danger', 'pesan' => 'Bukti foto wajib dilampirkan sebelum mengirim pengajuan.'];
+    } else {
         $ext = strtolower(pathinfo($f['name'], PATHINFO_EXTENSION));
-        $mime_ok = ['image/jpeg', 'image/png', 'application/pdf'];
+        $mime_ok = ['image/jpeg', 'image/png'];
+        $finfo = @finfo_open(FILEINFO_MIME_TYPE);
+        $mime_asli = $finfo ? @finfo_file($finfo, $f['tmp_name']) : false;
+        if ($finfo) {
+            @finfo_close($finfo);
+        }
 
-        if ($f['error'] !== UPLOAD_ERR_OK) {
-            $flash = ['tipe' => 'danger', 'pesan' => 'Upload file gagal. Coba lagi.'];
+        if ((int) $f['error'] !== UPLOAD_ERR_OK) {
+            $flash = ['tipe' => 'danger', 'pesan' => 'Upload foto gagal. Coba lagi.'];
         } elseif ($f['size'] > 2 * 1024 * 1024) {
-            $flash = ['tipe' => 'danger', 'pesan' => 'Ukuran file maksimal 2 MB.'];
-        } elseif (!in_array($ext, ['jpg', 'jpeg', 'png', 'pdf'], true) || !in_array(mime_content_type($f['tmp_name']), $mime_ok, true)) {
-            $flash = ['tipe' => 'danger', 'pesan' => 'Format bukti harus JPG, PNG, atau PDF.'];
+            $flash = ['tipe' => 'danger', 'pesan' => 'Ukuran foto maksimal 2 MB.'];
+        } elseif (!in_array($ext, ['jpg', 'jpeg', 'png'], true) || !in_array($mime_asli, $mime_ok, true) || @getimagesize($f['tmp_name']) === false) {
+            $flash = ['tipe' => 'danger', 'pesan' => 'Bukti harus berupa foto JPG atau PNG yang valid.'];
         } else {
             $dir = __DIR__ . '/../uploads/bukti_izin/';
             if (!is_dir($dir)) {
@@ -54,7 +61,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajukan'])) {
             }
             $nama_file = 'izin_' . $id_user . '_' . time() . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
             if (!move_uploaded_file($f['tmp_name'], $dir . $nama_file)) {
-                $flash = ['tipe' => 'danger', 'pesan' => 'Gagal menyimpan file bukti.'];
+                $flash = ['tipe' => 'danger', 'pesan' => 'Gagal menyimpan file bukti foto.'];
                 $nama_file = null;
             }
         }
@@ -290,9 +297,9 @@ foreach ($daftar as $d) {
                         <textarea name="keterangan" class="form-control" rows="3" placeholder="Tulis alasan singkat..." required></textarea>
                     </div>
                     <div class="mb-0">
-                        <label class="form-label small fw-medium">Bukti <span class="text-muted fw-normal">(opsional, mis. surat dokter)</span></label>
-                        <input type="file" name="bukti_file" class="form-control" accept=".jpg,.jpeg,.png,.pdf">
-                        <div class="form-text">JPG, PNG, atau PDF. Maksimal 2 MB.</div>
+                        <label class="form-label small fw-medium">Bukti Foto <span class="text-danger">*</span></label>
+                        <input type="file" name="bukti_file" class="form-control" accept=".jpg,.jpeg,.png" required>
+                        <div class="form-text">Wajib foto JPG atau PNG. Maksimal 2 MB.</div>
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -322,7 +329,7 @@ foreach ($daftar as $d) {
 
     <script src="../asset/js/bootstrap.bundle.min.js"></script>
     <script>
-        // Tanggal selesai otomatis mengikuti tanggal mulai
+       // Tanggal selesai otomatis mengikuti tanggal mulai
         const mulai = document.getElementById('tglMulai');
         const selesai = document.getElementById('tglSelesai');
         mulai.addEventListener('change', () => {
@@ -330,20 +337,27 @@ foreach ($daftar as $d) {
             if (selesai.value < mulai.value) selesai.value = mulai.value;
         });
 
-        // Tampilkan bukti (gambar / PDF) di dalam pop-up
+        // Reset isi form saat modal pengajuan ditutup (Batal atau silang)
+        const modalAjukan = document.getElementById('modalAjukan');
+        if (modalAjukan) {
+            const formAjukan = modalAjukan.querySelector('form');
+            modalAjukan.addEventListener('hidden.bs.modal', () => {
+                if (formAjukan) {
+                    formAjukan.reset();
+                }
+                selesai.min = mulai.min;
+            });
+        }
+
+        // Tampilkan bukti foto di dalam pop-up
         const modalBukti = document.getElementById('modalBukti');
         const isiBukti = document.getElementById('isiBukti');
         const linkBukti = document.getElementById('linkBukti');
 
         modalBukti.addEventListener('show.bs.modal', (e) => {
             const file = e.relatedTarget.getAttribute('data-file');
-            const ext = file.split('.').pop().toLowerCase();
             linkBukti.href = file;
-            if (ext === 'pdf') {
-                isiBukti.innerHTML = '<iframe src="' + file + '" style="width:100%;height:70vh;border:0;"></iframe>';
-            } else {
-                isiBukti.innerHTML = '<img src="' + file + '" class="img-fluid rounded" alt="Bukti">';
-            }
+            isiBukti.innerHTML = '<img src="' + file + '" class="img-fluid rounded" alt="Bukti Foto">';
         });
         modalBukti.addEventListener('hidden.bs.modal', () => {
             isiBukti.innerHTML = '';
