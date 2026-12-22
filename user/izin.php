@@ -161,13 +161,43 @@ foreach ($daftar as $d) {
 
 <body class="bg-light text-dark">
 
+    <!-- Toast Notifikasi Otomatis Hilang (Tengah Atas, 2 Detik) -->
+    <?php if ($flash): ?>
+        <?php
+        $toast_bg  = 'bg-success text-white';
+        $close_cls = 'btn-close-white';
+        if ($flash['tipe'] === 'danger') {
+            $toast_bg = 'bg-danger text-white';
+        } elseif ($flash['tipe'] === 'warning') {
+            $toast_bg  = 'bg-warning text-dark';
+            $close_cls = '';
+        } elseif ($flash['tipe'] === 'info') {
+            $toast_bg  = 'bg-info text-dark';
+            $close_cls = '';
+        }
+        ?>
+        <div class="toast-container position-fixed top-0 start-50 translate-middle-x p-3" style="z-index: 1080;">
+            <div id="notifToast" class="toast align-items-center <?= $toast_bg; ?> border-0 shadow" role="alert" aria-live="assertive" aria-atomic="true">
+                <div class="d-flex">
+                    <div class="toast-body fw-medium">
+                        <?= htmlspecialchars($flash['pesan']); ?>
+                    </div>
+                    <button type="button" class="btn-close <?= $close_cls; ?> me-2 m-auto" data-bs-dismiss="toast" aria-label="Tutup"></button>
+                </div>
+            </div>
+        </div>
+    <?php endif; ?>
+
     <!-- Navbar Khusus HP -->
     <nav class="navbar navbar-light bg-white border-bottom d-md-none px-3 py-2 sticky-top">
-        <span class="navbar-brand fw-bold mb-0 fs-6">PRESENSI</span>
-        <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="offcanvas" data-bs-target="#sidebarMenu">
-            Menu
-        </button>
-    </nav>
+    <span class="navbar-brand mb-0 d-flex align-items-center">
+        <img src="../asset/img/logo-rsdi.png" alt="Logo Rumah Sakit"
+             style="height: 32px; width: auto; object-fit: contain;">
+    </span>
+    <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="offcanvas" data-bs-target="#sidebarMenu">
+        Menu
+    </button>
+</nav>
 
     <div class="container-fluid">
         <div class="row">
@@ -178,9 +208,9 @@ foreach ($daftar as $d) {
                     <button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-bs-target="#sidebarMenu"></button>
                 </div>
 
-                <div class="p-3 border-bottom d-none d-md-block">
-                    <div class="fw-bold text-dark fs-6">PRESENSI</div>
-                    <small class="text-muted">Panel Pegawai</small>
+                 <div class="px-3 py-2 border-bottom d-none d-md-flex align-items-center justify-content-center" style="min-height: 72px;">
+                    <img src="../asset/img/logo-rsdi.png" alt="Logo Rumah Sakit"
+                        style="max-height: 50px; max-width: 100%; width: auto; object-fit: contain;">
                 </div>
 
                 <div class="p-3">
@@ -245,13 +275,6 @@ foreach ($daftar as $d) {
                 </header>
 
                 <main class="p-3 p-md-4">
-                    <?php if ($flash): ?>
-                        <div class="alert alert-<?= htmlspecialchars($flash['tipe']); ?> alert-dismissible fade show" role="alert">
-                            <?= htmlspecialchars($flash['pesan']); ?>
-                            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-                        </div>
-                    <?php endif; ?>
-
                     <div class="card rounded-2">
                         <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                             <span class="fw-bold">Pengajuan Saya</span>
@@ -385,6 +408,15 @@ foreach ($daftar as $d) {
 
     <script src="../asset/js/bootstrap.bundle.min.js"></script>
     <script>
+        const notifToastEl = document.getElementById('notifToast');
+        if (notifToastEl) {
+            const notifToast = new bootstrap.Toast(notifToastEl, {
+                autohide: true,
+                delay: 2000
+            });
+            notifToast.show();
+        }
+
         // Tanggal selesai otomatis mengikuti tanggal mulai
         const mulai = document.getElementById('tglMulai');
         const selesai = document.getElementById('tglSelesai');

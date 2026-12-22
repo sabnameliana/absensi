@@ -65,11 +65,14 @@ $res_absen_hari_ini = $st_absen->get_result();
 
     <!-- Navbar Khusus HP -->
     <nav class="navbar navbar-light bg-white border-bottom d-md-none px-3 py-2 sticky-top">
-        <span class="navbar-brand fw-bold mb-0 fs-6">PRESENSI</span>
-        <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="offcanvas" data-bs-target="#sidebarMenu">
-            Menu
-        </button>
-    </nav>
+    <span class="navbar-brand mb-0 d-flex align-items-center">
+        <img src="../asset/img/logo-rsdi.png" alt="Logo Rumah Sakit"
+             style="height: 32px; width: auto; object-fit: contain;">
+    </span>
+    <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="offcanvas" data-bs-target="#sidebarMenu">
+        Menu
+    </button>
+</nav>
 
     <div class="container-fluid">
         <div class="row">
@@ -80,9 +83,9 @@ $res_absen_hari_ini = $st_absen->get_result();
                     <button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-bs-target="#sidebarMenu"></button>
                 </div>
 
-                <div class="p-3 border-bottom d-none d-md-block">
-                    <div class="fw-bold text-dark fs-6">PRESENSI</div>
-                    <small class="text-muted">Panel Administrator</small>
+                <div class="px-3 py-2 border-bottom d-none d-md-flex align-items-center justify-content-center" style="min-height: 72px;">
+                    <img src="../asset/img/logo-rsdi.png" alt="Logo Rumah Sakit"
+                        style="max-height: 50px; max-width: 100%; width: auto; object-fit: contain;">
                 </div>
 
                 <div class="p-3">

@@ -162,13 +162,43 @@ $radius_val     = $data_pengaturan['radius_meter'] ?? 100;
 
 <body class="bg-light text-dark">
 
+    <!-- Toast Notifikasi Otomatis Hilang (Tengah Atas, 2 Detik) -->
+    <?php if ($pesan !== "") : ?>
+        <?php
+        $toast_bg  = 'bg-success text-white';
+        $close_cls = 'btn-close-white';
+        if ($tipe_pesan === 'danger') {
+            $toast_bg = 'bg-danger text-white';
+        } elseif ($tipe_pesan === 'warning') {
+            $toast_bg  = 'bg-warning text-dark';
+            $close_cls = '';
+        } elseif ($tipe_pesan === 'info') {
+            $toast_bg  = 'bg-info text-dark';
+            $close_cls = '';
+        }
+        ?>
+        <div class="toast-container position-fixed top-0 start-50 translate-middle-x p-3" style="z-index: 1080;">
+            <div id="notifToast" class="toast align-items-center <?= $toast_bg; ?> border-0 shadow" role="alert" aria-live="assertive" aria-atomic="true">
+                <div class="d-flex">
+                    <div class="toast-body fw-medium">
+                        <?= htmlspecialchars($pesan); ?>
+                    </div>
+                    <button type="button" class="btn-close <?= $close_cls; ?> me-2 m-auto" data-bs-dismiss="toast" aria-label="Tutup"></button>
+                </div>
+            </div>
+        </div>
+    <?php endif; ?>
+
     <!-- Navbar Khusus HP -->
     <nav class="navbar navbar-light bg-white border-bottom d-md-none px-3 py-2 sticky-top">
-        <span class="navbar-brand fw-bold mb-0 fs-6">PRESENSI</span>
-        <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="offcanvas" data-bs-target="#sidebarMenu">
-            Menu
-        </button>
-    </nav>
+    <span class="navbar-brand mb-0 d-flex align-items-center">
+        <img src="../asset/img/logo-rsdi.png" alt="Logo Rumah Sakit"
+             style="height: 32px; width: auto; object-fit: contain;">
+    </span>
+    <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="offcanvas" data-bs-target="#sidebarMenu">
+        Menu
+    </button>
+</nav>
 
     <div class="container-fluid">
         <div class="row">
@@ -179,9 +209,9 @@ $radius_val     = $data_pengaturan['radius_meter'] ?? 100;
                     <button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-bs-target="#sidebarMenu"></button>
                 </div>
 
-                <div class="p-3 border-bottom d-none d-md-block">
-                    <div class="fw-bold text-dark fs-6">PRESENSI</div>
-                    <small class="text-muted">Panel Administrator</small>
+                 <div class="px-3 py-2 border-bottom d-none d-md-flex align-items-center justify-content-center" style="min-height: 72px;">
+                    <img src="../asset/img/logo-rsdi.png" alt="Logo Rumah Sakit"
+                        style="max-height: 50px; max-width: 100%; width: auto; object-fit: contain;">
                 </div>
 
                 <div class="p-3">
@@ -272,13 +302,6 @@ $radius_val     = $data_pengaturan['radius_meter'] ?? 100;
 
                 <!-- Isi Halaman -->
                 <main class="p-3 p-md-4">
-                    <?php if ($pesan !== "") : ?>
-                        <div class="alert alert-<?= $tipe_pesan; ?> alert-dismissible fade show" role="alert">
-                            <?= htmlspecialchars($pesan); ?>
-                            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-                        </div>
-                    <?php endif; ?>
-
                     <div class="row g-3 g-md-4">
                         <!-- Form Pengaturan -->
                         <div class="col-12 col-lg-7">
@@ -463,6 +486,16 @@ $radius_val     = $data_pengaturan['radius_meter'] ?? 100;
     </div>
 
     <script src="../asset/js/bootstrap.bundle.min.js"></script>
+    <script>
+        const notifToastEl = document.getElementById('notifToast');
+        if (notifToastEl) {
+            const notifToast = new bootstrap.Toast(notifToastEl, {
+                autohide: true,
+                delay: 2000
+            });
+            notifToast.show();
+        }
+    </script>
 </body>
 
 </html>

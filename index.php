@@ -71,6 +71,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
 </head>
 <body class="bg-light text-dark d-flex align-items-center min-vh-100">
 
+<!-- Toast Notifikasi Otomatis Hilang (Tengah Atas, 2 Detik) -->
+<?php if ($pesan_error !== ""): ?>
+    <div class="toast-container position-fixed top-0 start-50 translate-middle-x p-3" style="z-index: 1080;">
+        <div id="notifToast" class="toast align-items-center bg-danger text-white border-0 shadow" role="alert" aria-live="assertive" aria-atomic="true">
+            <div class="d-flex">
+                <div class="toast-body fw-medium">
+                    <?= htmlspecialchars($pesan_error); ?>
+                </div>
+                <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Tutup"></button>
+            </div>
+        </div>
+    </div>
+<?php endif; ?>
+
 <div class="container">
     <div class="row justify-content-center">
         <div class="col-12 col-sm-9 col-md-6 col-lg-4">
@@ -80,12 +94,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
                         <h5 class="fw-bold mb-1">PRESENSI PEGAWAI</h5>
                         <small class="text-muted">Silakan masuk menggunakan akun Anda</small>
                     </div>
-
-                    <?php if ($pesan_error !== ""): ?>
-                        <div class="alert alert-danger py-2 small" role="alert">
-                            <?= htmlspecialchars($pesan_error); ?>
-                        </div>
-                    <?php endif; ?>
 
                     <form method="POST">
                         <div class="mb-3">
@@ -107,5 +115,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
 </div>
 
 <script src="asset/js/bootstrap.bundle.min.js"></script>
+<script>
+    const notifToastEl = document.getElementById('notifToast');
+    if (notifToastEl) {
+        const notifToast = new bootstrap.Toast(notifToastEl, {
+            autohide: true,
+            delay: 2000
+        });
+        notifToast.show();
+    }
+</script>
 </body>
 </html>
